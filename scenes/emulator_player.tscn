@@ -92,7 +92,7 @@ text = "Arrows/D-Pad | X: A | Z: B | Enter: Start | Shift: Select | Esc: Back"
 unique_name_in_owner = true
 file_mode = 0
 access = 2
-filters = PackedStringArray("*.nes, *.sfc, *.smc, *.gb, *.gbc ; Retro ROMs", "*.nes ; NES ROMs", "*.sfc, *.smc ; SNES ROMs", "*.gb, *.gbc ; Game Boy ROMs")
+filters = PackedStringArray("*.nes, *.sfc, *.smc, *.gb, *.gbc, *.zip, *.7z ; Retro ROMs & Archives", "*.nes ; NES ROMs", "*.sfc, *.smc ; SNES ROMs", "*.gb, *.gbc ; Game Boy ROMs", "*.zip, *.7z ; Archived ROMs (.zip / .7z)")
 
 [node name="AudioPlayer" type="AudioStreamPlayer" parent="." unique_id=205417338]
 unique_name_in_owner = true

@@ -486,6 +486,51 @@ static func is_archive_filename(filename: String) -> bool:
 	return ARCHIVE_EXTENSIONS.has(ext)
 
 
+static func list_archive_rom_entries(archive_path: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if archive_path.is_empty() or not FileAccess.file_exists(archive_path):
+		return out
+	var ext := archive_path.get_extension().to_lower()
+	if ext == "zip":
+		var zr := ZIPReader.new()
+		if zr.open(archive_path) != OK:
+			return out
+		for entry_name in zr.get_files():
+			if entry_name.ends_with("/") or entry_name.ends_with("\\"):
+				continue
+			if not _is_safe_archive_entry(entry_name):
+				continue
+			var fname := entry_name.get_file()
+			if not _is_rom_filename(fname):
+				continue
+			out.append({
+				"entry_name": entry_name,
+				"filename": fname,
+				"system": infer_system_label(fname),
+				"core": CoreResolver.infer_core_for_rom(fname),
+				"size": -1,
+			})
+		zr.close()
+	elif ext == "7z":
+		var bin := find_7z_binary()
+		if bin.is_empty():
+			return out
+		for item in _list_7z_rom_entries(archive_path, bin):
+			var entry_name := str(item["path"])
+			var fname := entry_name.get_file()
+			out.append({
+				"entry_name": entry_name,
+				"filename": fname,
+				"system": infer_system_label(fname),
+				"core": CoreResolver.infer_core_for_rom(fname),
+				"size": int(item["size"]),
+			})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return str(a["filename"]).naturalnocasecmp_to(str(b["filename"])) < 0
+	)
+	return out
+
+
 static func _is_safe_archive_entry(entry_name: String) -> bool:
 	if entry_name.is_empty():
 		return false

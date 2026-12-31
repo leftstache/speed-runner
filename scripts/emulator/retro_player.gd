@@ -214,6 +214,14 @@ var _state_picker_list: VBoxContainer = null
 var _state_picker_fresh_btn: Button = null
 var _state_picker_on_load: bool = false
 
+var _archive_picker_backdrop: ColorRect = null
+var _archive_picker_subtitle: Label = null
+var _archive_picker_search: LineEdit = null
+var _archive_picker_list: VBoxContainer = null
+var _archive_picker_cancel_btn: Button = null
+var _archive_picker_path: String = ""
+var _archive_picker_entries: Array[Dictionary] = []
+
 var _export_choice_backdrop: ColorRect = null
 var _export_choice_save_btn: Button = null
 var _export_choice_share_btn: Button = null
@@ -270,6 +278,7 @@ func _ready() -> void:
 	_build_result_overlay()
 	_build_pause_overlay()
 	_build_studio_state_picker()
+	_build_archive_rom_picker()
 	_build_studio_export_modal()
 	_build_rewind_shader()
 
@@ -429,6 +438,11 @@ func _input(event: InputEvent) -> void:
 		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
 			get_viewport().set_input_as_handled()
 			_close_studio_state_picker(true)
+		return
+	if _archive_picker_backdrop != null and _archive_picker_backdrop.visible:
+		if event.is_action_pressed("ui_cancel") or (event.is_action_pressed("pad_b") and (_archive_picker_search == null or not _archive_picker_search.has_focus())):
+			get_viewport().set_input_as_handled()
+			_close_archive_rom_picker(true)
 		return
 	if _export_choice_backdrop != null and _export_choice_backdrop.visible:
 		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
@@ -645,7 +659,7 @@ func _on_mute_toggled(toggled_on: bool) -> void:
 
 
 func _on_dialog_canceled() -> void:
-	var picker_open := _state_picker_backdrop != null and _state_picker_backdrop.visible
+	var picker_open := (_state_picker_backdrop != null and _state_picker_backdrop.visible) or (_archive_picker_backdrop != null and _archive_picker_backdrop.visible)
 	if not _in_countdown and not _result_showing and not _rewinding and not _pause_showing and not picker_open:
 		host.set_paused(_studio_paused)
 		audio_player.stream_paused = mute_button.button_pressed or _studio_paused
@@ -1560,6 +1574,157 @@ func _build_studio_state_picker() -> void:
 	_state_picker_fresh_btn.custom_minimum_size = Vector2(140, 36)
 	_state_picker_fresh_btn.pressed.connect(func() -> void: _close_studio_state_picker(true))
 	actions.add_child(_state_picker_fresh_btn)
+
+
+func _build_archive_rom_picker() -> void:
+	_archive_picker_backdrop = ColorRect.new()
+	_archive_picker_backdrop.name = "ArchiveRomPickerBackdrop"
+	_archive_picker_backdrop.color = Color(0.0, 0.0, 0.0, 0.74)
+	_archive_picker_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_archive_picker_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_archive_picker_backdrop.visible = false
+	add_child(_archive_picker_backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_archive_picker_backdrop.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.name = "ArchiveRomPickerPanel"
+	panel.custom_minimum_size = Vector2(580, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#181b26")
+	style.border_color = Color("#5ce1e6")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(20)
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "Select ROM from Archive"
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color("#f2f5ff"))
+	vbox.add_child(title)
+
+	_archive_picker_subtitle = Label.new()
+	_archive_picker_subtitle.name = "ArchiveRomPickerSubtitle"
+	_archive_picker_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_archive_picker_subtitle.add_theme_font_size_override("font_size", 12)
+	_archive_picker_subtitle.modulate = Color(0.72, 0.78, 0.88)
+	vbox.add_child(_archive_picker_subtitle)
+
+	_archive_picker_search = LineEdit.new()
+	_archive_picker_search.name = "ArchiveRomPickerSearch"
+	_archive_picker_search.placeholder_text = "Filter ROMs by name or region (e.g. USA, Rev 1)..."
+	_archive_picker_search.clear_button_enabled = true
+	_archive_picker_search.text_changed.connect(func(_t: String) -> void: _rebuild_archive_rom_picker_list())
+	vbox.add_child(_archive_picker_search)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 260)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.clip_contents = true
+	vbox.add_child(scroll)
+
+	_archive_picker_list = VBoxContainer.new()
+	_archive_picker_list.name = "ArchiveRomPickerList"
+	_archive_picker_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_archive_picker_list.add_theme_constant_override("separation", 6)
+	scroll.add_child(_archive_picker_list)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.add_theme_constant_override("separation", 10)
+	vbox.add_child(actions)
+
+	_archive_picker_cancel_btn = Button.new()
+	_archive_picker_cancel_btn.name = "ArchivePickerCancelButton"
+	_archive_picker_cancel_btn.text = "Cancel"
+	_archive_picker_cancel_btn.custom_minimum_size = Vector2(100, 34)
+	_archive_picker_cancel_btn.pressed.connect(func() -> void: _close_archive_rom_picker(true))
+	actions.add_child(_archive_picker_cancel_btn)
+
+
+func _open_archive_rom_picker(archive_path: String, entries: Array[Dictionary]) -> void:
+	if _archive_picker_backdrop == null:
+		return
+	_archive_picker_path = archive_path
+	_archive_picker_entries = entries
+	_stop_studio_hold_rewind()
+	if host.is_running():
+		host.clear_inputs()
+		host.set_paused(true)
+		audio_player.stream_paused = true
+
+	_archive_picker_subtitle.text = "%s · %d ROM(s) found" % [archive_path.get_file(), entries.size()]
+	_archive_picker_search.text = ""
+	_rebuild_archive_rom_picker_list()
+
+	_archive_picker_backdrop.visible = true
+	_set_background_modal_blocked(true)
+	if _archive_picker_list.get_child_count() > 0:
+		var first_btn := _archive_picker_list.get_child(0) as Control
+		if first_btn != null:
+			first_btn.call_deferred("grab_focus")
+	else:
+		_archive_picker_cancel_btn.grab_focus()
+
+
+func _rebuild_archive_rom_picker_list() -> void:
+	if _archive_picker_list == null:
+		return
+	for child in _archive_picker_list.get_children():
+		_archive_picker_list.remove_child(child)
+		child.queue_free()
+
+	var query := _archive_picker_search.text.strip_edges().to_lower() if _archive_picker_search != null else ""
+	var shown := 0
+	for item in _archive_picker_entries:
+		var fname := str(item["filename"])
+		var sys := str(item["system"])
+		var entry_name := str(item["entry_name"])
+		if not query.is_empty():
+			if not (fname.to_lower().contains(query) or sys.to_lower().contains(query) or entry_name.to_lower().contains(query)):
+				continue
+
+		shown += 1
+		var btn := Button.new()
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 34)
+		var sz := int(item.get("size", -1))
+		if sz > 0:
+			btn.text = "[%s]  %s   (%s)" % [sys, fname, RomLibrary.format_bytes(sz)]
+		else:
+			btn.text = "[%s]  %s" % [sys, fname]
+		var full_virtual := "%s#%s" % [_archive_picker_path, entry_name]
+		btn.pressed.connect(func() -> void:
+			_close_archive_rom_picker(false)
+			_load_selected_rom(full_virtual)
+		)
+		_archive_picker_list.add_child(btn)
+
+	if shown == 0:
+		var empty := Label.new()
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty.text = "No matching ROMs in this archive."
+		empty.modulate = Color(0.68, 0.74, 0.84)
+		_archive_picker_list.add_child(empty)
+
+
+func _close_archive_rom_picker(resume_previous: bool) -> void:
+	if _archive_picker_backdrop != null:
+		_archive_picker_backdrop.visible = false
+	_set_background_modal_blocked(false)
+	if resume_previous and host.is_running():
+		host.set_paused(_studio_paused)
+		audio_player.stream_paused = mute_button.button_pressed or _studio_paused
 
 
 func open_studio_state_picker(is_on_rom_load: bool) -> void:
@@ -2781,10 +2946,10 @@ func _on_open_rom_pressed() -> void:
 	_cancel_countdown()
 	var home := OS.get_environment("HOME")
 	var rom_dirs := AppState.storage.get_rom_directories()
-	if not home.is_empty() and DirAccess.dir_exists_absolute(home.path_join("roms")):
-		rom_dialog.current_dir = home.path_join("roms")
-	elif not rom_dirs.is_empty() and DirAccess.dir_exists_absolute(rom_dirs[0]):
+	if not rom_dirs.is_empty() and DirAccess.dir_exists_absolute(rom_dirs[0]):
 		rom_dialog.current_dir = rom_dirs[0]
+	elif not home.is_empty() and DirAccess.dir_exists_absolute(home.path_join("roms")):
+		rom_dialog.current_dir = home.path_join("roms")
 	if host.is_running():
 		host.set_paused(true)
 		audio_player.stream_paused = true
@@ -2792,6 +2957,24 @@ func _on_open_rom_pressed() -> void:
 
 
 func _on_rom_file_selected(path: String) -> void:
+	if RomLibrary.is_archive_filename(path):
+		var entries := RomLibrary.list_archive_rom_entries(path)
+		if entries.is_empty():
+			if path.get_extension().to_lower() == "7z" and RomLibrary.find_7z_binary().is_empty():
+				_show_notice("7z CLI not found — cannot open .7z archives", 4000)
+			else:
+				_show_notice("No supported ROMs found inside %s" % path.get_file(), 4000)
+			_on_dialog_canceled()
+			return
+		if entries.size() == 1:
+			_load_selected_rom("%s#%s" % [path, str(entries[0]["entry_name"])])
+			return
+		_open_archive_rom_picker(path, entries)
+		return
+	_load_selected_rom(path)
+
+
+func _load_selected_rom(path: String) -> void:
 	_hide_result_overlay()
 	_active_challenge = null
 	_rule_engine = null
