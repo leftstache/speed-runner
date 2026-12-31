@@ -66,6 +66,11 @@ var _collections_backdrop: ColorRect
 var _collections_list: VBoxContainer
 var _collections_done_btn: Button
 var _collection_dir_dialog: FileDialog
+var _collection_git_url_edit: LineEdit
+var _collection_git_clone_btn: Button
+var _collections_status_label: Label
+var _git_thread: Thread = null
+var _git_busy: bool = false
 
 
 func _ready() -> void:
@@ -98,6 +103,9 @@ func _exit_tree() -> void:
 		AppState.rom_scan_progress.disconnect(_on_rom_scan_progress)
 	if AppState.rom_scan_finished.is_connected(_on_rom_scan_finished):
 		AppState.rom_scan_finished.disconnect(_on_rom_scan_finished)
+	if _git_thread != null and _git_thread.is_started():
+		_git_thread.wait_to_finish()
+		_git_thread = null
 
 
 func _process(delta: float) -> void:
@@ -137,10 +145,17 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
-		get_viewport().set_input_as_handled()
 		if _collections_backdrop != null and _collections_backdrop.visible:
+			if _collection_git_url_edit != null and _collection_git_url_edit.has_focus():
+				if event.is_action_pressed("ui_cancel"):
+					_collection_git_url_edit.release_focus()
+					get_viewport().set_input_as_handled()
+				return
+			get_viewport().set_input_as_handled()
 			_close_collections_modal()
-		elif _rom_dirs_backdrop.visible:
+			return
+		get_viewport().set_input_as_handled()
+		if _rom_dirs_backdrop.visible:
 			_close_rom_dirs_modal()
 		elif _view == BrowserView.CHALLENGES:
 			_show_games_view()
@@ -614,8 +629,35 @@ func _build_collections_modal() -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.modulate = Color(0.72, 0.78, 0.88)
-	hint.text = "Select a challenge collection to browse, or add any directory containing .challenge files. Optional challenge-collection.yml (name, version, author) and icon.png are displayed automatically."
+	hint.text = "Select a collection, add a local folder, or clone a public Git repository URL. Optional challenge-collection.yml (name, version, author) and icon.png are displayed automatically."
 	vbox.add_child(hint)
+
+	# Clone from public Git repository URL row
+	var git_row := HBoxContainer.new()
+	git_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(git_row)
+
+	_collection_git_url_edit = LineEdit.new()
+	_collection_git_url_edit.name = "CollectionGitUrlEdit"
+	_collection_git_url_edit.placeholder_text = "Git repo URL (e.g. https://github.com/NAME/REPO)"
+	_collection_git_url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_collection_git_url_edit.clear_button_enabled = true
+	_collection_git_url_edit.text_submitted.connect(func(_t: String) -> void: _on_clone_collection_pressed())
+	git_row.add_child(_collection_git_url_edit)
+
+	_collection_git_clone_btn = Button.new()
+	_collection_git_clone_btn.name = "CloneCollectionButton"
+	_collection_git_clone_btn.text = "Clone Repo"
+	_collection_git_clone_btn.custom_minimum_size = Vector2(104, 32)
+	_collection_git_clone_btn.pressed.connect(_on_clone_collection_pressed)
+	git_row.add_child(_collection_git_clone_btn)
+
+	_collections_status_label = Label.new()
+	_collections_status_label.name = "CollectionsStatusLabel"
+	_collections_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_collections_status_label.add_theme_font_size_override("font_size", 12)
+	_collections_status_label.visible = false
+	vbox.add_child(_collections_status_label)
 
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(0, 300)
@@ -1397,6 +1439,7 @@ func _restore_main_view_focus() -> void:
 
 func _open_collections_modal() -> void:
 	AppState.play_ui_sfx("confirm")
+	_set_collections_status("")
 	_rebuild_collections_list()
 	_collections_backdrop.visible = true
 	_sync_modal_focus_traps()
@@ -1507,6 +1550,8 @@ func _rebuild_collections_list() -> void:
 			meta_parts.append("by %s" % col.author)
 		if col.is_default:
 			meta_parts.append("Default")
+		elif col.is_git_repo:
+			meta_parts.append("Git Repo")
 		if not col.exists:
 			meta_parts.append("Folder not found")
 		if not meta_parts.is_empty():
@@ -1535,11 +1580,21 @@ func _rebuild_collections_list() -> void:
 		row.add_child(btns)
 
 		var col_path := col.path
+		var col_name := col.name
+		if col.is_git_repo:
+			var upd_btn := Button.new()
+			upd_btn.name = "UpdateCollectionBtn_%d" % idx
+			upd_btn.text = "Update"
+			upd_btn.disabled = _git_busy
+			upd_btn.custom_minimum_size = Vector2(72, 30)
+			upd_btn.pressed.connect(func() -> void: _on_update_collection_pressed(col_path, col_name))
+			btns.add_child(upd_btn)
+
 		var select_btn := Button.new()
 		select_btn.name = "SelectCollectionBtn_%d" % idx
 		select_btn.text = "Active" if is_active else "Select"
-		select_btn.disabled = is_active
-		select_btn.custom_minimum_size = Vector2(74, 30)
+		select_btn.disabled = is_active or _git_busy
+		select_btn.custom_minimum_size = Vector2(72, 30)
 		select_btn.pressed.connect(func() -> void: _select_collection(col_path))
 		btns.add_child(select_btn)
 
@@ -1547,9 +1602,139 @@ func _rebuild_collections_list() -> void:
 			var rm_btn := Button.new()
 			rm_btn.name = "RemoveCollectionBtn_%d" % idx
 			rm_btn.text = "Remove"
-			rm_btn.custom_minimum_size = Vector2(74, 30)
+			rm_btn.disabled = _git_busy
+			rm_btn.custom_minimum_size = Vector2(72, 30)
 			rm_btn.pressed.connect(func() -> void: _remove_collection(col_path))
 			btns.add_child(rm_btn)
+
+
+func _set_collections_status(text: String, color: Color = Color(0.75, 0.85, 0.98)) -> void:
+	if _collections_status_label == null:
+		return
+	if text.is_empty():
+		_collections_status_label.visible = false
+		_collections_status_label.text = ""
+	else:
+		_collections_status_label.visible = true
+		_collections_status_label.text = text
+		_collections_status_label.modulate = color
+
+
+func _set_git_busy(busy: bool) -> void:
+	_git_busy = busy
+	if _collection_git_url_edit != null:
+		_collection_git_url_edit.editable = not busy
+	if _collection_git_clone_btn != null:
+		_collection_git_clone_btn.disabled = busy
+	if _collections_done_btn != null:
+		_collections_done_btn.disabled = busy
+	_rebuild_collections_list()
+
+
+func _on_clone_collection_pressed() -> void:
+	if _git_busy or _collection_git_url_edit == null:
+		return
+	var raw_url := _collection_git_url_edit.text.strip_edges()
+	var norm := ChallengeCollection.normalize_git_url(raw_url)
+	if not bool(norm.get("ok", false)):
+		_set_collections_status(str(norm.get("error", "Invalid Git URL.")), Color(1.0, 0.58, 0.58))
+		return
+
+	var challenges_root := AppState.storage.get_cloned_collections_root()
+	_set_git_busy(true)
+	_set_collections_status("Cloning %s..." % str(norm["clone_url"]), Color(0.68, 0.86, 1.0))
+
+	_git_thread = Thread.new()
+	var err := _git_thread.start(_git_clone_worker.bind(raw_url, challenges_root))
+	if err != OK:
+		_git_thread = null
+		var fallback := ChallengeCollection.git_clone_collection(raw_url, challenges_root)
+		_on_git_clone_finished(fallback)
+
+
+func _git_clone_worker(raw_url: String, challenges_root: String) -> void:
+	var res := ChallengeCollection.git_clone_collection(raw_url, challenges_root)
+	call_deferred("_on_git_clone_finished", res)
+
+
+func _on_git_clone_finished(res: Dictionary) -> void:
+	if _git_thread != null and _git_thread.is_started():
+		_git_thread.wait_to_finish()
+	_git_thread = null
+	_git_busy = false
+	if _collection_git_url_edit != null:
+		_collection_git_url_edit.editable = true
+	if _collection_git_clone_btn != null:
+		_collection_git_clone_btn.disabled = false
+	if _collections_done_btn != null:
+		_collections_done_btn.disabled = false
+
+	if not bool(res.get("ok", false)):
+		_set_collections_status("Clone failed: %s" % str(res.get("error", "Unknown error")), Color(1.0, 0.55, 0.55))
+		_rebuild_collections_list()
+		return
+
+	var dest_path := str(res.get("path", ""))
+	if _collection_git_url_edit != null:
+		_collection_git_url_edit.text = ""
+	AppState.storage.set_active_collection_directory(dest_path)
+	AppState.last_browser_game_key = ""
+	AppState.last_browser_challenge_id = ""
+	_last_focused_game_key = ""
+	if _view == BrowserView.CHALLENGES:
+		_show_games_view(false)
+	_refresh_challenges_only()
+	_rebuild_collections_list()
+
+	var loaded := ChallengeCollection.load_from_directory(dest_path, AppState.storage.get_default_collection_directory())
+	if bool(res.get("already_cloned", false)):
+		_set_collections_status("Updated existing collection '%s'!" % loaded.name, Color(0.45, 0.92, 0.65))
+	else:
+		_set_collections_status("Cloned '%s' to %s" % [loaded.name, dest_path], Color(0.45, 0.92, 0.65))
+
+
+func _on_update_collection_pressed(dir_path: String, display_name: String) -> void:
+	if _git_busy:
+		return
+	_set_git_busy(true)
+	_set_collections_status("Updating '%s' (git pull)..." % display_name, Color(0.68, 0.86, 1.0))
+
+	_git_thread = Thread.new()
+	var err := _git_thread.start(_git_pull_worker.bind(dir_path, display_name))
+	if err != OK:
+		_git_thread = null
+		var fallback := ChallengeCollection.git_pull_collection(dir_path)
+		_on_git_pull_finished(fallback, display_name)
+
+
+func _git_pull_worker(dir_path: String, display_name: String) -> void:
+	var res := ChallengeCollection.git_pull_collection(dir_path)
+	call_deferred("_on_git_pull_finished", res, display_name)
+
+
+func _on_git_pull_finished(res: Dictionary, display_name: String) -> void:
+	if _git_thread != null and _git_thread.is_started():
+		_git_thread.wait_to_finish()
+	_git_thread = null
+	_git_busy = false
+	if _collection_git_url_edit != null:
+		_collection_git_url_edit.editable = true
+	if _collection_git_clone_btn != null:
+		_collection_git_clone_btn.disabled = false
+	if _collections_done_btn != null:
+		_collections_done_btn.disabled = false
+
+	if not bool(res.get("ok", false)):
+		_set_collections_status("Update failed for '%s': %s" % [display_name, str(res.get("error", "Unknown error"))], Color(1.0, 0.55, 0.55))
+		_rebuild_collections_list()
+		return
+
+	var out_line := str(res.get("output", "")).strip_edges()
+	var first_line := out_line.split("\n")[0] if not out_line.is_empty() else "Up to date."
+	_set_collections_status("Updated '%s': %s" % [display_name, first_line], Color(0.45, 0.92, 0.65))
+	if AppState.storage.get_challenge_directory() == str(res.get("path", "")):
+		_refresh_challenges_only()
+	_rebuild_collections_list()
 
 
 func _select_collection(dir_path: String) -> void:
@@ -1600,6 +1785,8 @@ func _on_collection_dir_selected(dir_path: String) -> void:
 
 
 func _close_collections_modal() -> void:
+	if _git_busy:
+		return
 	AppState.play_ui_sfx("back")
 	_collections_backdrop.visible = false
 	_sync_modal_focus_traps()

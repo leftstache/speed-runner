@@ -17,6 +17,7 @@ func load_all() -> void:
 
 func _load_settings() -> void:
 	var default_dir := get_default_collection_directory()
+	var legacy_default_dir := _normalize_dir_path(CoreResolver.get_app_data_dir())
 	_settings = {
 		"rom_directories": [],
 		"challenge_directory": default_dir,
@@ -32,7 +33,10 @@ func _load_settings() -> void:
 		if parsed.has("collection_directories") and parsed["collection_directories"] is Array:
 			_settings["collection_directories"] = parsed["collection_directories"]
 		if parsed.has("challenge_directory") and not str(parsed["challenge_directory"]).strip_edges().is_empty():
-			_settings["challenge_directory"] = _normalize_dir_path(str(parsed["challenge_directory"]))
+			var loaded_dir := _normalize_dir_path(str(parsed["challenge_directory"]))
+			if loaded_dir == legacy_default_dir:
+				loaded_dir = default_dir
+			_settings["challenge_directory"] = loaded_dir
 
 
 func save_settings() -> Error:
@@ -92,7 +96,13 @@ static func _normalize_dir_path(dir_path: String) -> String:
 
 
 func get_default_collection_directory() -> String:
-	return _normalize_dir_path(CoreResolver.get_app_data_dir())
+	return _normalize_dir_path(CoreResolver.get_app_data_dir().path_join("default_challenges"))
+
+
+func get_cloned_collections_root() -> String:
+	var root_dir := _normalize_dir_path(CoreResolver.get_app_data_dir().path_join("challenges"))
+	DirAccess.make_dir_recursive_absolute(root_dir)
+	return root_dir
 
 
 func get_challenge_directory() -> String:
