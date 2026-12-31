@@ -1,7 +1,8 @@
 extends Control
 
 
-const ROMS_PER_PAGE := 50
+const ROMS_PER_PAGE := 25
+const SEARCH_DEBOUNCE_SEC := 0.12
 const LETTER_BUCKETS := [
 	"#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
 	"N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
@@ -16,6 +17,7 @@ var _rom_dirs_box: VBoxContainer
 var _dir_filter_box: HFlowContainer
 var _letter_filter_box: HFlowContainer
 var _rom_search_edit: LineEdit
+var _search_debounce_timer: Timer
 var _rom_count_label: Label
 var _rom_scroll: ScrollContainer
 var _rom_list_box: VBoxContainer
@@ -26,7 +28,7 @@ var _rom_page_label: Label
 var _rom_page_next_btn: Button
 var _rom_page_last_btn: Button
 var _rom_dir_dialog: FileDialog
-var _all_roms: Array[Dictionary] = []
+var _total_rom_count: int = 0
 var _selected_dir_filter: String = ""
 var _selected_letter_filter: String = ""
 var _rom_page: int = 0
@@ -35,6 +37,21 @@ var _available_dir_names: Array[String] = []
 var _dir_counts: Dictionary = {}
 var _dir_letter_counts: Dictionary = {}
 var _total_letter_counts: Dictionary = {}
+var _dir_buttons: Dictionary = {}
+var _letter_buttons: Dictionary = {}
+var _rom_card_pool: Array[Dictionary] = []
+var _rom_empty_label: Label = null
+var _current_matching_roms: Array[Dictionary] = []
+var _core_installed_cache: Dictionary = {}
+
+# Shared reusable StyleBoxes (avoids hundreds of allocations per page/filter render)
+var _chip_normal_style: StyleBoxFlat
+var _chip_hover_style: StyleBoxFlat
+var _chip_disabled_style: StyleBoxFlat
+var _chip_sel_normal_style: StyleBoxFlat
+var _chip_sel_hover_style: StyleBoxFlat
+var _rom_card_style: StyleBoxFlat
+var _badge_styles: Dictionary = {}
 
 # Cores tab controls
 var _download_panel: PanelContainer
@@ -54,6 +71,7 @@ func _ready() -> void:
 	_downloader.download_finished.connect(_on_download_finished)
 	add_child(_downloader)
 
+	_init_shared_styles()
 	_build_ui()
 	AppState.fade_in_menu_bgm()
 	AppState.rom_scan_started.connect(_on_rom_scan_started)
@@ -248,6 +266,26 @@ func _build_roms_tab() -> void:
 	_letter_filter_box.add_theme_constant_override("v_separation", 4)
 	letter_row.add_child(_letter_filter_box)
 
+	# Create the 27 (# + A-Z) letter buttons once and reuse them in place
+	for raw_letter in LETTER_BUCKETS:
+		var letter := str(raw_letter)
+		var lbtn := Button.new()
+		lbtn.name = "LetterFilterBtn_" + ("NUM" if letter == "#" else letter)
+		lbtn.text = letter
+		lbtn.custom_minimum_size = Vector2(28, 26)
+		lbtn.add_theme_font_size_override("font_size", 12)
+		var captured_letter := letter
+		lbtn.pressed.connect(func() -> void: _on_letter_filter_clicked(captured_letter))
+		_letter_filter_box.add_child(lbtn)
+		_letter_buttons[letter] = lbtn
+
+	# Debounce timer for keyword search so rapid typing doesn't rebuild cards every keystroke
+	_search_debounce_timer = Timer.new()
+	_search_debounce_timer.one_shot = true
+	_search_debounce_timer.wait_time = SEARCH_DEBOUNCE_SEC
+	_search_debounce_timer.timeout.connect(_on_search_debounce_timeout)
+	add_child(_search_debounce_timer)
+
 	# Keyword filter bar
 	var filter_row := HBoxContainer.new()
 	filter_row.add_theme_constant_override("separation", 10)
@@ -259,8 +297,14 @@ func _build_roms_tab() -> void:
 	_rom_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rom_search_edit.clear_button_enabled = true
 	_rom_search_edit.text_changed.connect(func(_new_text: String) -> void:
+		if _search_debounce_timer != null:
+			_search_debounce_timer.start()
+	)
+	_rom_search_edit.text_submitted.connect(func(_t: String) -> void:
+		if _search_debounce_timer != null:
+			_search_debounce_timer.stop()
 		_rom_page = 0
-		_populate_rom_list()
+		_refilter_and_render_roms()
 	)
 	filter_row.add_child(_rom_search_edit)
 
@@ -281,6 +325,16 @@ func _build_roms_tab() -> void:
 	_rom_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rom_list_box.add_theme_constant_override("separation", 8)
 	_rom_scroll.add_child(_rom_list_box)
+
+	_rom_empty_label = Label.new()
+	_rom_empty_label.name = "FilterPromptLabel"
+	_rom_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rom_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rom_empty_label.modulate = Color(0.68, 0.74, 0.84)
+	_rom_empty_label.visible = false
+	_rom_list_box.add_child(_rom_empty_label)
+
+	_init_rom_card_pool()
 
 	# Pinned pagination controls bar
 	_rom_pager_row = HBoxContainer.new()
@@ -429,85 +483,79 @@ func _refresh_roms_tab() -> void:
 			row.add_child(rm_btn)
 			_rom_dirs_box.add_child(row)
 
-	_all_roms = AppState.rom_library.get_all_roms()
-	_rebuild_rom_filter_index()
-	_tabs.set_tab_title(0, "ROMs (%d)" % _all_roms.size())
-	_rebuild_dir_filter_buttons()
-	_rebuild_letter_filter_buttons()
-	_populate_rom_list()
-
-
-static func _get_rom_dir_name(rom: Dictionary) -> String:
-	var source_path := str(rom.get("archive_path", "")) if bool(rom.get("is_archive", false)) else str(rom.get("path", ""))
-	var parent_dir := source_path.get_base_dir()
-	var leaf := parent_dir.get_file()
-	return leaf if not leaf.is_empty() else parent_dir
-
-
-static func _get_rom_initial_bucket(filename: String) -> String:
-	var first := filename.strip_edges().left(1).to_upper()
-	if first.length() == 1 and first >= "A" and first <= "Z":
-		return first
-	return "#"
-
-
-func _rebuild_rom_filter_index() -> void:
-	_available_dir_names.clear()
-	_dir_counts.clear()
-	_dir_letter_counts.clear()
-	_total_letter_counts.clear()
-
-	for rom in _all_roms:
-		var dir_name := _get_rom_dir_name(rom)
-		var initial := _get_rom_initial_bucket(str(rom["filename"]))
-		rom["dir_name"] = dir_name
-		rom["initial"] = initial
-
-		if not _dir_counts.has(dir_name):
-			_available_dir_names.append(dir_name)
-			_dir_counts[dir_name] = 0
-			_dir_letter_counts[dir_name] = {}
-		_dir_counts[dir_name] = int(_dir_counts[dir_name]) + 1
-
-		var per_dir: Dictionary = _dir_letter_counts[dir_name]
-		per_dir[initial] = int(per_dir.get(initial, 0)) + 1
-		_total_letter_counts[initial] = int(_total_letter_counts.get(initial, 0)) + 1
-
-	_available_dir_names.sort_custom(func(a: String, b: String) -> bool:
-		return a.naturalnocasecmp_to(b) < 0
-	)
+	var summary := AppState.rom_library.get_browse_summary()
+	_available_dir_names = summary["dir_names"]
+	_dir_counts = summary["dir_counts"]
+	_dir_letter_counts = summary["dir_letter_counts"]
+	_total_letter_counts = summary["total_letter_counts"]
+	_total_rom_count = int(summary["total_roms"])
 	if not _selected_dir_filter.is_empty() and not _available_dir_names.has(_selected_dir_filter):
 		_selected_dir_filter = ""
 
+	_tabs.set_tab_title(0, "ROMs (%d)" % _total_rom_count)
+	_rebuild_dir_filter_buttons()
+	_update_letter_filter_buttons()
+	_refilter_and_render_roms()
+
+
+func _init_shared_styles() -> void:
+	_chip_normal_style = StyleBoxFlat.new()
+	_chip_normal_style.set_corner_radius_all(5)
+	_chip_normal_style.content_margin_left = 8
+	_chip_normal_style.content_margin_right = 8
+	_chip_normal_style.content_margin_top = 3
+	_chip_normal_style.content_margin_bottom = 3
+	_chip_normal_style.bg_color = Color("#202536")
+	_chip_normal_style.border_color = Color("#343c54")
+	_chip_normal_style.set_border_width_all(1)
+
+	_chip_hover_style = _chip_normal_style.duplicate()
+	_chip_hover_style.bg_color = Color("#2a3147")
+	_chip_hover_style.border_color = Color("#5ce1e6")
+
+	_chip_disabled_style = _chip_normal_style.duplicate()
+	_chip_disabled_style.bg_color = Color("#171a24")
+	_chip_disabled_style.border_color = Color("#242938")
+
+	_chip_sel_normal_style = _chip_normal_style.duplicate()
+	_chip_sel_normal_style.bg_color = Color("#1e4666")
+	_chip_sel_normal_style.border_color = Color("#5ce1e6")
+	_chip_sel_normal_style.set_border_width_all(2)
+
+	_chip_sel_hover_style = _chip_sel_normal_style.duplicate()
+	_chip_sel_hover_style.bg_color = Color("#295c85")
+
+	_rom_card_style = StyleBoxFlat.new()
+	_rom_card_style.bg_color = Color("#1b1f2e")
+	_rom_card_style.border_color = Color("#323952")
+	_rom_card_style.set_border_width_all(1)
+	_rom_card_style.set_corner_radius_all(6)
+	_rom_card_style.set_content_margin_all(10)
+
+	for pair in [["NES", "#b83b3b"], ["SNES", "#644bb8"], ["GB", "#368c54"], ["GBC", "#368c54"], ["GBA", "#368c54"], ["ROM", "#455270"]]:
+		var bs := StyleBoxFlat.new()
+		bs.bg_color = Color(str(pair[1]))
+		bs.border_color = Color(str(pair[1]))
+		bs.set_border_width_all(1)
+		bs.set_corner_radius_all(6)
+		bs.set_content_margin_all(10)
+		_badge_styles[str(pair[0])] = bs
+
 
 func _apply_filter_chip_style(btn: Button, selected: bool) -> void:
-	var st := StyleBoxFlat.new()
-	st.set_corner_radius_all(5)
-	st.content_margin_left = 8
-	st.content_margin_right = 8
-	st.content_margin_top = 3
-	st.content_margin_bottom = 3
 	if selected:
-		st.bg_color = Color("#1e4666")
-		st.border_color = Color("#5ce1e6")
-		st.set_border_width_all(2)
+		btn.add_theme_stylebox_override("normal", _chip_sel_normal_style)
+		btn.add_theme_stylebox_override("hover", _chip_sel_hover_style)
+		btn.add_theme_stylebox_override("focus", _chip_sel_hover_style)
+		btn.add_theme_stylebox_override("pressed", _chip_sel_hover_style)
 		btn.add_theme_color_override("font_color", Color("#ffffff"))
 	else:
-		st.bg_color = Color("#202536")
-		st.border_color = Color("#343c54")
-		st.set_border_width_all(1)
+		btn.add_theme_stylebox_override("normal", _chip_normal_style)
+		btn.add_theme_stylebox_override("hover", _chip_hover_style)
+		btn.add_theme_stylebox_override("focus", _chip_hover_style)
+		btn.add_theme_stylebox_override("pressed", _chip_hover_style)
 		btn.add_theme_color_override("font_color", Color("#cbd5e8"))
-	var hov: StyleBoxFlat = st.duplicate()
-	hov.bg_color = Color("#295c85") if selected else Color("#2a3147")
-	hov.border_color = Color("#5ce1e6")
-	var dis: StyleBoxFlat = st.duplicate()
-	dis.bg_color = Color("#171a24")
-	dis.border_color = Color("#242938")
-	btn.add_theme_stylebox_override("normal", st)
-	btn.add_theme_stylebox_override("hover", hov)
-	btn.add_theme_stylebox_override("focus", hov)
-	btn.add_theme_stylebox_override("pressed", hov)
-	btn.add_theme_stylebox_override("disabled", dis)
+	btn.add_theme_stylebox_override("disabled", _chip_disabled_style)
 	btn.add_theme_color_override("font_disabled_color", Color(0.42, 0.46, 0.56, 0.6))
 
 
@@ -517,6 +565,7 @@ func _rebuild_dir_filter_buttons() -> void:
 	for child in _dir_filter_box.get_children():
 		_dir_filter_box.remove_child(child)
 		child.queue_free()
+	_dir_buttons.clear()
 
 	if _available_dir_names.is_empty():
 		var none_lbl := Label.new()
@@ -536,51 +585,53 @@ func _rebuild_dir_filter_buttons() -> void:
 		var captured_dir := dir_name
 		btn.pressed.connect(func() -> void: _on_dir_filter_clicked(captured_dir))
 		_dir_filter_box.add_child(btn)
+		_dir_buttons[dir_name] = btn
 
 
-func _rebuild_letter_filter_buttons() -> void:
-	if _letter_filter_box == null:
-		return
-	for child in _letter_filter_box.get_children():
-		_letter_filter_box.remove_child(child)
-		child.queue_free()
+func _update_dir_filter_styles() -> void:
+	for dir_name in _dir_buttons.keys():
+		var btn: Button = _dir_buttons[dir_name]
+		if is_instance_valid(btn):
+			_apply_filter_chip_style(btn, str(dir_name) == _selected_dir_filter)
 
+
+func _update_letter_filter_buttons() -> void:
 	var counts: Dictionary = _total_letter_counts
 	if not _selected_dir_filter.is_empty() and _dir_letter_counts.has(_selected_dir_filter):
 		counts = _dir_letter_counts[_selected_dir_filter]
 
 	for raw_letter in LETTER_BUCKETS:
 		var letter := str(raw_letter)
+		var btn: Button = _letter_buttons.get(letter, null)
+		if btn == null or not is_instance_valid(btn):
+			continue
 		var cnt := int(counts.get(letter, 0))
 		var selected := (letter == _selected_letter_filter)
-		var btn := Button.new()
-		btn.name = "LetterFilterBtn_" + ("NUM" if letter == "#" else letter)
-		btn.text = letter
-		btn.custom_minimum_size = Vector2(28, 26)
-		btn.add_theme_font_size_override("font_size", 12)
 		btn.disabled = (cnt == 0 and not selected)
 		btn.tooltip_text = "%d ROM(s) starting with %s" % [cnt, letter]
 		_apply_filter_chip_style(btn, selected)
-		var captured_letter := letter
-		btn.pressed.connect(func() -> void: _on_letter_filter_clicked(captured_letter))
-		_letter_filter_box.add_child(btn)
 
 
 func _on_dir_filter_clicked(dir_name: String) -> void:
 	AppState.play_ui_sfx("move")
 	_selected_dir_filter = "" if _selected_dir_filter == dir_name else dir_name
 	_rom_page = 0
-	_rebuild_dir_filter_buttons()
-	_rebuild_letter_filter_buttons()
-	_populate_rom_list()
+	_update_dir_filter_styles()
+	_update_letter_filter_buttons()
+	_refilter_and_render_roms()
 
 
 func _on_letter_filter_clicked(letter: String) -> void:
 	AppState.play_ui_sfx("move")
 	_selected_letter_filter = "" if _selected_letter_filter == letter else letter
 	_rom_page = 0
-	_rebuild_letter_filter_buttons()
-	_populate_rom_list()
+	_update_letter_filter_buttons()
+	_refilter_and_render_roms()
+
+
+func _on_search_debounce_timeout() -> void:
+	_rom_page = 0
+	_refilter_and_render_roms()
 
 
 func _set_rom_page(page_idx: int) -> void:
@@ -589,7 +640,7 @@ func _set_rom_page(page_idx: int) -> void:
 		return
 	AppState.play_ui_sfx("move")
 	_rom_page = clamped
-	_populate_rom_list()
+	_render_current_page()
 	if _rom_scroll != null:
 		_rom_scroll.scroll_vertical = 0
 
@@ -610,88 +661,30 @@ func _update_rom_pager(total_matching: int, total_pages: int) -> void:
 
 
 func _populate_rom_list() -> void:
-	for child in _rom_list_box.get_children():
-		_rom_list_box.remove_child(child)
-		child.queue_free()
+	_refilter_and_render_roms()
 
-	if _all_roms.is_empty():
-		var empty_all := Label.new()
-		empty_all.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		empty_all.text = "No ROMs indexed yet."
-		empty_all.modulate = Color(0.68, 0.72, 0.8)
-		_rom_list_box.add_child(empty_all)
-		_rom_count_label.text = "0 ROM(s)"
-		_update_rom_pager(0, 1)
-		return
 
-	if _selected_dir_filter.is_empty() or _selected_letter_filter.is_empty():
-		var prompt := Label.new()
-		prompt.name = "FilterPromptLabel"
-		prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		if _selected_dir_filter.is_empty() and _selected_letter_filter.is_empty():
-			prompt.text = "Select a folder and a starting letter above to view ROMs."
-		elif _selected_dir_filter.is_empty():
-			prompt.text = "Select a folder above to view ROMs starting with '%s'." % _selected_letter_filter
-		else:
-			prompt.text = "Select a starting letter above to view ROMs in '%s'." % _selected_dir_filter
-		prompt.modulate = Color(0.68, 0.74, 0.84)
-		_rom_list_box.add_child(prompt)
-		_rom_count_label.text = "0 shown · %d total ROM(s)" % _all_roms.size()
-		_update_rom_pager(0, 1)
-		return
-
-	var query := _rom_search_edit.text.strip_edges().to_lower()
-	var matching: Array[Dictionary] = []
-
-	for rom in _all_roms:
-		if str(rom.get("dir_name", "")) != _selected_dir_filter:
-			continue
-		if str(rom.get("initial", "")) != _selected_letter_filter:
-			continue
-		var fname := str(rom["filename"])
-		var sys := str(rom["system"])
-		var sha := str(rom["sha256"])
-		var archive_name := str(rom.get("archive_name", ""))
-		if not query.is_empty():
-			if not (fname.to_lower().contains(query) or sys.to_lower().contains(query) or sha.contains(query) or archive_name.to_lower().contains(query)):
-				continue
-		matching.append(rom)
-
-	var matched := matching.size()
-	if matched == 0:
-		var empty := Label.new()
-		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		empty.text = "No matching ROMs found."
-		empty.modulate = Color(0.68, 0.72, 0.8)
-		_rom_list_box.add_child(empty)
-		_rom_count_label.text = "0 of %d ROM(s)" % _all_roms.size()
-		_update_rom_pager(0, 1)
-		return
-
-	@warning_ignore("integer_division")
-	var total_pages := maxi(1, (matched + ROMS_PER_PAGE - 1) / ROMS_PER_PAGE)
-	_rom_page = clampi(_rom_page, 0, total_pages - 1)
-	var start_idx := _rom_page * ROMS_PER_PAGE
-	var end_idx := mini(matched, start_idx + ROMS_PER_PAGE)
-	var core_installed_cache: Dictionary = {}
-
-	for i in range(start_idx, end_idx):
-		var rom := matching[i]
-		var fname := str(rom["filename"])
-		var sys := str(rom["system"])
-		var sha := str(rom["sha256"])
-		var full_path := str(rom["path"])
-
-		var card := _make_card_panel("#1b1f2e", "#323952")
+func _init_rom_card_pool() -> void:
+	_rom_card_pool.clear()
+	for slot in range(ROMS_PER_PAGE):
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _rom_card_style)
+		card.visible = false
 		_rom_list_box.add_child(card)
 
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 12)
 		card.add_child(row)
 
-		var badge := _make_system_badge(sys)
-		row.add_child(badge)
+		var badge_panel := PanelContainer.new()
+		badge_panel.custom_minimum_size = Vector2(72, 0)
+		badge_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge_panel)
+
+		var badge_lbl := Label.new()
+		badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge_lbl.add_theme_font_size_override("font_size", 12)
+		badge_panel.add_child(badge_lbl)
 
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -699,50 +692,170 @@ func _populate_rom_list() -> void:
 		row.add_child(info)
 
 		var name_lbl := Label.new()
-		name_lbl.text = "%s   (%s)" % [fname, RomLibrary.format_bytes(int(rom["size"]))]
 		name_lbl.add_theme_font_size_override("font_size", 15)
+		name_lbl.clip_text = true
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		info.add_child(name_lbl)
 
 		var path_lbl := Label.new()
-		if bool(rom.get("is_archive", false)):
-			path_lbl.text = "%s  →  %s" % [str(rom.get("archive_path", "")), str(rom.get("entry_name", fname))]
-		else:
-			path_lbl.text = full_path
 		path_lbl.add_theme_font_size_override("font_size", 11)
 		path_lbl.modulate = Color(0.62, 0.67, 0.76)
+		path_lbl.clip_text = true
+		path_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		info.add_child(path_lbl)
 
 		var sha_lbl := Label.new()
-		sha_lbl.text = "SHA-256: %s" % sha
 		sha_lbl.add_theme_font_size_override("font_size", 11)
 		sha_lbl.modulate = Color(0.55, 0.78, 0.92)
+		sha_lbl.clip_text = true
+		sha_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		info.add_child(sha_lbl)
+
+		var slot_data := {
+			"card": card,
+			"badge_panel": badge_panel,
+			"badge_lbl": badge_lbl,
+			"name_lbl": name_lbl,
+			"path_lbl": path_lbl,
+			"sha_lbl": sha_lbl,
+			"play_btn": null,
+			"sha": "",
+			"fname": "",
+			"core_id": "",
+			"full_path": "",
+		}
 
 		var copy_btn := Button.new()
 		copy_btn.text = "Copy SHA"
 		copy_btn.pressed.connect(func() -> void:
-			DisplayServer.clipboard_set(sha)
-			_status_label.text = "Copied SHA-256 for %s" % fname
+			DisplayServer.clipboard_set(str(slot_data["sha"]))
+			_status_label.text = "Copied SHA-256 for %s" % str(slot_data["fname"])
 		)
 		row.add_child(copy_btn)
 
+		var play_btn := Button.new()
+		play_btn.pressed.connect(func() -> void:
+			_launch_rom_direct(str(slot_data["core_id"]), str(slot_data["full_path"]))
+		)
+		row.add_child(play_btn)
+		slot_data["play_btn"] = play_btn
+
+		_rom_card_pool.append(slot_data)
+
+
+func _refilter_and_render_roms() -> void:
+	if _total_rom_count == 0 or _selected_dir_filter.is_empty() or _selected_letter_filter.is_empty():
+		_current_matching_roms = []
+		_render_current_page()
+		return
+
+	var bucket := AppState.rom_library.get_roms_in_bucket(_selected_dir_filter, _selected_letter_filter)
+	var query := _rom_search_edit.text.strip_edges().to_lower()
+	if query.is_empty():
+		_current_matching_roms = bucket
+	else:
+		var filtered: Array[Dictionary] = []
+		for rom in bucket:
+			if str(rom["filename_lower"]).contains(query) \
+					or str(rom["system_lower"]).contains(query) \
+					or str(rom["sha256"]).contains(query) \
+					or str(rom["archive_name_lower"]).contains(query):
+				filtered.append(rom)
+		_current_matching_roms = filtered
+
+	_render_current_page()
+
+
+func _hide_all_pooled_cards() -> void:
+	for slot in _rom_card_pool:
+		(slot["card"] as Control).visible = false
+
+
+func _render_current_page() -> void:
+	if _total_rom_count == 0:
+		_hide_all_pooled_cards()
+		_rom_empty_label.text = "No ROMs indexed yet."
+		_rom_empty_label.visible = true
+		_rom_count_label.text = "0 ROM(s)"
+		_update_rom_pager(0, 1)
+		return
+
+	if _selected_dir_filter.is_empty() or _selected_letter_filter.is_empty():
+		_hide_all_pooled_cards()
+		if _selected_dir_filter.is_empty() and _selected_letter_filter.is_empty():
+			_rom_empty_label.text = "Select a folder and a starting letter above to view ROMs."
+		elif _selected_dir_filter.is_empty():
+			_rom_empty_label.text = "Select a folder above to view ROMs starting with '%s'." % _selected_letter_filter
+		else:
+			_rom_empty_label.text = "Select a starting letter above to view ROMs in '%s'." % _selected_dir_filter
+		_rom_empty_label.visible = true
+		_rom_count_label.text = "0 shown · %d total ROM(s)" % _total_rom_count
+		_update_rom_pager(0, 1)
+		return
+
+	var matched := _current_matching_roms.size()
+	if matched == 0:
+		_hide_all_pooled_cards()
+		_rom_empty_label.text = "No matching ROMs found."
+		_rom_empty_label.visible = true
+		_rom_count_label.text = "0 of %d ROM(s)" % _total_rom_count
+		_update_rom_pager(0, 1)
+		return
+
+	_rom_empty_label.visible = false
+	@warning_ignore("integer_division")
+	var total_pages := maxi(1, (matched + ROMS_PER_PAGE - 1) / ROMS_PER_PAGE)
+	_rom_page = clampi(_rom_page, 0, total_pages - 1)
+	var start_idx := _rom_page * ROMS_PER_PAGE
+	var end_idx := mini(matched, start_idx + ROMS_PER_PAGE)
+	var shown_count := end_idx - start_idx
+
+	for slot_idx in range(_rom_card_pool.size()):
+		var slot: Dictionary = _rom_card_pool[slot_idx]
+		var card: PanelContainer = slot["card"]
+		if slot_idx >= shown_count:
+			card.visible = false
+			continue
+
+		var rom := _current_matching_roms[start_idx + slot_idx]
+		var fname := str(rom["filename"])
+		var sys := str(rom["system"])
+		var sha := str(rom["sha256"])
+		var full_path := str(rom["path"])
 		var core_id := str(rom["core"])
+
+		slot["sha"] = sha
+		slot["fname"] = fname
+		slot["core_id"] = core_id
+		slot["full_path"] = full_path
+
+		var badge_panel: PanelContainer = slot["badge_panel"]
+		var badge_style: StyleBoxFlat = _badge_styles.get(sys, _badge_styles.get("ROM"))
+		if badge_style != null:
+			badge_panel.add_theme_stylebox_override("panel", badge_style)
+		(slot["badge_lbl"] as Label).text = sys
+		(slot["name_lbl"] as Label).text = "%s   (%s)" % [fname, RomLibrary.format_bytes(int(rom["size"]))]
+		if bool(rom.get("is_archive", false)):
+			(slot["path_lbl"] as Label).text = "%s  →  %s" % [str(rom.get("archive_path", "")), str(rom.get("entry_name", fname))]
+		else:
+			(slot["path_lbl"] as Label).text = full_path
+		(slot["sha_lbl"] as Label).text = "SHA-256: %s" % sha
+
 		var core_installed: bool
-		if core_installed_cache.has(core_id):
-			core_installed = bool(core_installed_cache[core_id])
+		if _core_installed_cache.has(core_id):
+			core_installed = bool(_core_installed_cache[core_id])
 		else:
 			core_installed = not CoreResolver.resolve_core_path(core_id).is_empty()
-			core_installed_cache[core_id] = core_installed
-		var play_btn := Button.new()
+			_core_installed_cache[core_id] = core_installed
+		var play_btn: Button = slot["play_btn"]
 		play_btn.text = "Play" if core_installed else "Need %s" % core_id
 		play_btn.disabled = not core_installed
-		play_btn.pressed.connect(func() -> void: _launch_rom_direct(core_id, full_path))
-		row.add_child(play_btn)
+		card.visible = true
 
 	if total_pages > 1:
-		_rom_count_label.text = "%d–%d of %d matching · %d total" % [start_idx + 1, end_idx, matched, _all_roms.size()]
+		_rom_count_label.text = "%d–%d of %d matching · %d total" % [start_idx + 1, end_idx, matched, _total_rom_count]
 	else:
-		_rom_count_label.text = "%d of %d ROM(s)" % [matched, _all_roms.size()]
+		_rom_count_label.text = "%d of %d ROM(s)" % [matched, _total_rom_count]
 	_update_rom_pager(matched, total_pages)
 
 
@@ -832,8 +945,9 @@ func _remove_core(core_id: String) -> void:
 		_status_label.text = "Removed core '%s'" % core_id
 	else:
 		_status_label.text = "Failed to remove '%s' (err %d)" % [core_id, err]
+	_core_installed_cache.clear()
 	_refresh_cores_tab()
-	_populate_rom_list()
+	_render_current_page()
 
 
 func _on_download_started(core_id: String, url: String) -> void:
@@ -860,8 +974,9 @@ func _on_download_progress(core_id: String, downloaded_bytes: int, total_bytes: 
 func _on_download_finished(core_id: String, ok: bool, message: String) -> void:
 	_download_panel.visible = false
 	_status_label.text = ("%s: %s" if ok else "Download failed (%s): %s") % [core_id, message]
+	_core_installed_cache.clear()
 	_refresh_cores_tab()
-	_populate_rom_list()
+	_render_current_page()
 
 
 func _on_add_rom_folder_pressed() -> void:

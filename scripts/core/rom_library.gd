@@ -30,11 +30,23 @@ var _sha_to_path: Dictionary = {}
 var _rom_count: int = 0
 var cache_path: String = CACHE_PATH
 
+# Lazily built & cached browse index (invalidated only when _path_cache changes)
+var _browse_index_dirty: bool = true
+var _browse_dir_names: Array[String] = []
+var _browse_dir_counts: Dictionary = {}
+var _browse_dir_letter_counts: Dictionary = {}
+var _browse_total_letter_counts: Dictionary = {}
+# dir_name -> { letter -> Array[Array] } where each item is [source_path, entry_name, filename, size, sha256]
+var _browse_raw_buckets: Dictionary = {}
+# "dir\tletter" -> sorted Array[Dictionary]
+var _browse_materialized_buckets: Dictionary = {}
+
 
 func load_cache() -> void:
 	_path_cache = {}
 	_sha_to_path = {}
 	_rom_count = 0
+	_invalidate_browse_index()
 	if not FileAccess.file_exists(cache_path):
 		return
 	var text := FileAccess.get_file_as_string(cache_path)
@@ -42,6 +54,171 @@ func load_cache() -> void:
 	if parsed is Dictionary:
 		_path_cache = parsed
 		_rebuild_sha_index()
+
+
+func _invalidate_browse_index() -> void:
+	_browse_index_dirty = true
+	_browse_dir_names.clear()
+	_browse_dir_counts.clear()
+	_browse_dir_letter_counts.clear()
+	_browse_total_letter_counts.clear()
+	_browse_raw_buckets.clear()
+	_browse_materialized_buckets.clear()
+
+
+static func get_initial_bucket(filename: String) -> String:
+	if filename.is_empty():
+		return "#"
+	var idx := 0
+	var n := filename.length()
+	while idx < n and filename.unicode_at(idx) <= 32:
+		idx += 1
+	if idx >= n:
+		return "#"
+	var c := filename.unicode_at(idx)
+	if c >= 65 and c <= 90:
+		return filename.substr(idx, 1)
+	if c >= 97 and c <= 122:
+		return char(c - 32)
+	return "#"
+
+
+func _ensure_browse_index() -> void:
+	if not _browse_index_dirty:
+		return
+	_browse_index_dirty = false
+	_browse_dir_names.clear()
+	_browse_dir_counts.clear()
+	_browse_dir_letter_counts.clear()
+	_browse_total_letter_counts.clear()
+	_browse_raw_buckets.clear()
+	_browse_materialized_buckets.clear()
+
+	for path_key in _path_cache.keys():
+		var file_path := str(path_key)
+		var entry: Variant = _path_cache[path_key]
+		if not (entry is Dictionary):
+			continue
+		var parent_dir := file_path.get_base_dir()
+		var dir_name := parent_dir.get_file()
+		if dir_name.is_empty():
+			dir_name = parent_dir
+
+		if not _browse_dir_counts.has(dir_name):
+			_browse_dir_names.append(dir_name)
+			_browse_dir_counts[dir_name] = 0
+			_browse_dir_letter_counts[dir_name] = {}
+			_browse_raw_buckets[dir_name] = {}
+
+		var per_dir_counts: Dictionary = _browse_dir_letter_counts[dir_name]
+		var per_dir_buckets: Dictionary = _browse_raw_buckets[dir_name]
+
+		if bool(entry.get("is_archive", false)):
+			var entries: Variant = entry.get("entries", null)
+			if not (entries is Dictionary):
+				continue
+			var entries_dict: Dictionary = entries
+			var added := 0
+			for inner_key in entries_dict.keys():
+				var entry_name := str(inner_key)
+				var inner: Variant = entries_dict[inner_key]
+				if not (inner is Dictionary):
+					continue
+				var fname := entry_name.get_file()
+				var initial := get_initial_bucket(fname)
+				per_dir_counts[initial] = int(per_dir_counts.get(initial, 0)) + 1
+				_browse_total_letter_counts[initial] = int(_browse_total_letter_counts.get(initial, 0)) + 1
+				var bucket: Array
+				if per_dir_buckets.has(initial):
+					bucket = per_dir_buckets[initial]
+				else:
+					bucket = []
+					per_dir_buckets[initial] = bucket
+				bucket.append([file_path, entry_name, fname, int(inner.get("size", 0)), str(inner.get("sha256", "")).to_lower()])
+				added += 1
+			_browse_dir_counts[dir_name] = int(_browse_dir_counts[dir_name]) + added
+		else:
+			var fname := file_path.get_file()
+			var initial := get_initial_bucket(fname)
+			_browse_dir_counts[dir_name] = int(_browse_dir_counts[dir_name]) + 1
+			per_dir_counts[initial] = int(per_dir_counts.get(initial, 0)) + 1
+			_browse_total_letter_counts[initial] = int(_browse_total_letter_counts.get(initial, 0)) + 1
+			var bucket: Array
+			if per_dir_buckets.has(initial):
+				bucket = per_dir_buckets[initial]
+			else:
+				bucket = []
+				per_dir_buckets[initial] = bucket
+			bucket.append([file_path, "", fname, int(entry.get("size", 0)), str(entry.get("sha256", "")).to_lower()])
+
+	# Remove directories that only had empty archives (0 ROMs)
+	var non_empty_dirs: Array[String] = []
+	for d in _browse_dir_names:
+		if int(_browse_dir_counts.get(d, 0)) > 0:
+			non_empty_dirs.append(d)
+	non_empty_dirs.sort_custom(func(a: String, b: String) -> bool:
+		return a.naturalnocasecmp_to(b) < 0
+	)
+	_browse_dir_names = non_empty_dirs
+
+
+func get_browse_summary() -> Dictionary:
+	_ensure_browse_index()
+	return {
+		"dir_names": _browse_dir_names,
+		"dir_counts": _browse_dir_counts,
+		"dir_letter_counts": _browse_dir_letter_counts,
+		"total_letter_counts": _browse_total_letter_counts,
+		"total_roms": _rom_count,
+	}
+
+
+func get_roms_in_bucket(dir_name: String, letter: String) -> Array[Dictionary]:
+	_ensure_browse_index()
+	var cache_key := "%s\t%s" % [dir_name, letter]
+	if _browse_materialized_buckets.has(cache_key):
+		return _browse_materialized_buckets[cache_key]
+
+	var out: Array[Dictionary] = []
+	if not _browse_raw_buckets.has(dir_name):
+		return out
+	var per_dir: Dictionary = _browse_raw_buckets[dir_name]
+	if not per_dir.has(letter):
+		return out
+
+	var raw_list: Array = per_dir[letter]
+	for item in raw_list:
+		var source_path: String = item[0]
+		var entry_name: String = item[1]
+		var filename: String = item[2]
+		var sz: int = item[3]
+		var sha: String = item[4]
+		var is_arch := not entry_name.is_empty()
+		var sys := infer_system_label(filename)
+		var archive_name := source_path.get_file() if is_arch else ""
+		out.append({
+			"path": ("%s#%s" % [source_path, entry_name]) if is_arch else source_path,
+			"archive_path": source_path if is_arch else "",
+			"archive_name": archive_name,
+			"archive_name_lower": archive_name.to_lower(),
+			"entry_name": entry_name,
+			"is_archive": is_arch,
+			"filename": filename,
+			"filename_lower": filename.to_lower(),
+			"system": sys,
+			"system_lower": sys.to_lower(),
+			"core": CoreResolver.infer_core_for_rom(filename),
+			"size": sz,
+			"sha256": sha,
+			"dir_name": dir_name,
+			"initial": letter,
+		})
+
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return str(a["filename_lower"]) < str(b["filename_lower"])
+	)
+	_browse_materialized_buckets[cache_key] = out
+	return out
 
 
 func save_cache() -> Error:
@@ -405,6 +582,7 @@ static func format_bytes(byte_count: int) -> String:
 func _rebuild_sha_index() -> void:
 	_sha_to_path.clear()
 	_rom_count = 0
+	_invalidate_browse_index()
 
 	# Pass 1: prefer loose uncompressed ROMs on disk over archived copies with identical SHA-256.
 	for path_key in _path_cache.keys():
