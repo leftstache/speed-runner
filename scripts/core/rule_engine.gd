@@ -7,6 +7,10 @@ const STATUS_WIN := "win"
 const STATUS_LOSE := "lose"
 const STATUS_REWIND := "rewind"
 
+const EFFECT_FAIL := "fail"
+const EFFECT_REWIND := "rewind"
+const EFFECT_PREVENT_WIN := "prevent-win"
+
 var challenge: ChallengeData
 var compile_errors: PackedStringArray = []
 
@@ -17,6 +21,9 @@ var _compiled_latch_rules: Array[Dictionary] = []
 
 var _pending_outcome: Dictionary = {}
 var _latches: Dictionary = {}
+var _win_prevented: bool = false
+var _win_prevented_rule_name: String = ""
+var _win_prevented_message: String = ""
 
 
 func _init(p_challenge: ChallengeData) -> void:
@@ -36,6 +43,9 @@ func has_errors() -> bool:
 
 func reset() -> void:
 	_pending_outcome.clear()
+	_win_prevented = false
+	_win_prevented_rule_name = ""
+	_win_prevented_message = ""
 	_init_latches()
 	_reset_rule_tracking(true)
 
@@ -45,7 +55,7 @@ func reset_pending() -> void:
 	_reset_rule_tracking(false)
 
 
-func _reset_rule_tracking(_full: bool) -> void:
+func _reset_rule_tracking(full: bool) -> void:
 	for r in _compiled_latch_rules:
 		r["pending_frames"] = -1
 		r["streak"] = 0
@@ -57,6 +67,20 @@ func _reset_rule_tracking(_full: bool) -> void:
 		r["streak"] = 0
 	for r in _compiled_lose_rules:
 		r["streak"] = 0
+		if full:
+			r["pending_frames"] = -1
+
+
+func is_win_prevented() -> bool:
+	return _win_prevented
+
+
+func get_win_prevented_message() -> String:
+	return _win_prevented_message
+
+
+func get_win_prevented_rule_name() -> String:
+	return _win_prevented_rule_name
 
 
 func _init_latches() -> void:
@@ -108,6 +132,8 @@ func evaluate(read_ram_u8: Callable, elapsed_sec: float) -> Dictionary:
 				"message": str(_pending_outcome["message"]),
 				"elapsed_sec": float(_pending_outcome["elapsed_sec"]),
 				"rewind_seconds": float(_pending_outcome.get("rewind_seconds", 0.0)),
+				"win_prevented": _win_prevented,
+				"win_prevented_message": _win_prevented_message,
 				"cheers": triggered_cheers,
 			}
 			_pending_outcome.clear()
@@ -116,21 +142,26 @@ func evaluate(read_ram_u8: Callable, elapsed_sec: float) -> Dictionary:
 			"status": STATUS_PLAYING,
 			"pending_status": str(_pending_outcome["status"]),
 			"locked_elapsed_sec": float(_pending_outcome["elapsed_sec"]),
+			"win_prevented": _win_prevented,
+			"win_prevented_message": _win_prevented_message,
 			"cheers": triggered_cheers,
 		}
 
-	# 1. Lose rules: top-level OR (any satisfied lose rule fails or rewinds the run).
+	# 1. Lose rules: top-level OR (any satisfied lose rule fails, rewinds, or prevents win).
 	# Evaluate every lose rule's streak so forgiveness-frames counters stay accurate.
 	var triggered_lose: Dictionary = {}
 	for rule in _compiled_lose_rules:
-		if _rule_triggered(rule, read_ram_u8, _latches) and triggered_lose.is_empty():
+		var eff := str(rule.get("effect", EFFECT_FAIL))
+		if eff == EFFECT_PREVENT_WIN:
+			_evaluate_prevent_win_rule(rule, read_ram_u8)
+		elif _rule_triggered(rule, read_ram_u8, _latches) and triggered_lose.is_empty():
 			triggered_lose = rule
 	if not triggered_lose.is_empty():
 		var msg: String = triggered_lose.get("message", "")
 		if msg.is_empty():
 			msg = str(triggered_lose.get("name", "Challenge failed!"))
 		var delay_frames: int = maxi(0, int(triggered_lose.get("delay", 0)))
-		var is_rewind := str(triggered_lose.get("effect", "fail")) == "rewind"
+		var is_rewind := str(triggered_lose.get("effect", EFFECT_FAIL)) == EFFECT_REWIND
 		var target_status := STATUS_REWIND if is_rewind else STATUS_LOSE
 		var rewind_sec := float(triggered_lose.get("rewind_seconds", 0.0)) if is_rewind else 0.0
 		var outcome := {
@@ -139,6 +170,8 @@ func evaluate(read_ram_u8: Callable, elapsed_sec: float) -> Dictionary:
 			"message": msg,
 			"elapsed_sec": elapsed_sec,
 			"rewind_seconds": rewind_sec,
+			"win_prevented": _win_prevented,
+			"win_prevented_message": _win_prevented_message,
 			"cheers": triggered_cheers,
 		}
 		if delay_frames > 0:
@@ -148,12 +181,14 @@ func evaluate(read_ram_u8: Callable, elapsed_sec: float) -> Dictionary:
 				"status": STATUS_PLAYING,
 				"pending_status": target_status,
 				"locked_elapsed_sec": elapsed_sec,
+				"win_prevented": _win_prevented,
+				"win_prevented_message": _win_prevented_message,
 				"cheers": triggered_cheers,
 			}
 		return outcome
 
 	# 2. Win rules: top-level AND (all rules must be satisfied to win).
-	# Update every win rule's streak each frame before checking whether all are met.
+	# If a prevent-win lose rule was already tripped, reaching win-state fails with its lose message instead.
 	if not _compiled_win_rules.is_empty():
 		var all_met := true
 		var max_delay := 0
@@ -164,10 +199,12 @@ func evaluate(read_ram_u8: Callable, elapsed_sec: float) -> Dictionary:
 				max_delay = maxi(max_delay, int(rule.get("delay", 0)))
 		if all_met:
 			var outcome := {
-				"status": STATUS_WIN,
-				"rule_name": "win-state",
-				"message": "Challenge Complete!",
+				"status": STATUS_LOSE if _win_prevented else STATUS_WIN,
+				"rule_name": _win_prevented_rule_name if _win_prevented else "win-state",
+				"message": _win_prevented_message if _win_prevented else "Challenge Complete!",
 				"elapsed_sec": elapsed_sec,
+				"win_prevented": _win_prevented,
+				"win_prevented_message": _win_prevented_message,
 				"cheers": triggered_cheers,
 			}
 			if max_delay > 0:
@@ -175,8 +212,10 @@ func evaluate(read_ram_u8: Callable, elapsed_sec: float) -> Dictionary:
 				_pending_outcome["remaining_frames"] = max_delay
 				return {
 					"status": STATUS_PLAYING,
-					"pending_status": STATUS_WIN,
+					"pending_status": str(outcome["status"]),
 					"locked_elapsed_sec": elapsed_sec,
+					"win_prevented": _win_prevented,
+					"win_prevented_message": _win_prevented_message,
 					"cheers": triggered_cheers,
 				}
 			return outcome
@@ -188,10 +227,45 @@ func evaluate(read_ram_u8: Callable, elapsed_sec: float) -> Dictionary:
 			"rule_name": "time-limit",
 			"message": "Time's up!",
 			"elapsed_sec": elapsed_sec,
+			"win_prevented": _win_prevented,
+			"win_prevented_message": _win_prevented_message,
 			"cheers": triggered_cheers,
 		}
 
-	return { "status": STATUS_PLAYING, "cheers": triggered_cheers }
+	return {
+		"status": STATUS_PLAYING,
+		"win_prevented": _win_prevented,
+		"win_prevented_message": _win_prevented_message,
+		"cheers": triggered_cheers,
+	}
+
+
+func _evaluate_prevent_win_rule(rule: Dictionary, read_ram_u8: Callable) -> void:
+	var pending: int = int(rule.get("pending_frames", -1))
+	if pending > 0:
+		pending -= 1
+		if pending <= 0:
+			rule["pending_frames"] = -1
+			_latch_win_prevented(rule)
+		else:
+			rule["pending_frames"] = pending
+		return
+	var triggered := _rule_triggered(rule, read_ram_u8, _latches)
+	if triggered and not _win_prevented:
+		var delay_frames: int = maxi(0, int(rule.get("delay", 0)))
+		if delay_frames > 0:
+			rule["pending_frames"] = delay_frames
+		else:
+			_latch_win_prevented(rule)
+
+
+func _latch_win_prevented(rule: Dictionary) -> void:
+	if _win_prevented:
+		return
+	_win_prevented = true
+	_win_prevented_rule_name = str(rule.get("name", ""))
+	var msg := str(rule.get("message", "")).strip_edges()
+	_win_prevented_message = msg if not msg.is_empty() else (_win_prevented_rule_name if not _win_prevented_rule_name.is_empty() else "Challenge failed!")
 
 
 func _update_latches(read_ram_u8: Callable) -> void:

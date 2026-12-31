@@ -46,6 +46,7 @@ class RewindIconOverlay extends Control:
 const DEFAULT_CORE := "fceumm"
 const DEFAULT_NES_ROM_REL := "roms/nes/Super Mario Bros. (World).nes"
 const REWIND_SHADER_PATH := "res://shaders/rewind_vhs.gdshader"
+const MISSION_FAILED_SHADER_PATH := "res://shaders/mission_failed_washout.gdshader"
 const COUNTDOWN_STEP_SECONDS := 0.75
 const GO_FADE_SECONDS := 0.45
 const RESULT_INPUT_GRACE_MSEC := 350
@@ -152,6 +153,10 @@ var _timer_caption_label: Label
 var _live_medal_badge: MedalBadge = null
 var _game_stage: Control = null
 var _game_frame: PanelContainer = null
+var _game_frame_style: StyleBoxFlat = null
+var _mission_failed_banner: PanelContainer = null
+var _mission_failed_label: Label = null
+var _mission_failed_active: bool = false
 var _last_canvas_tex_size: Vector2i = Vector2i.ZERO
 var _challenge_play_split: HBoxContainer = null
 var _challenge_left_sidebar: PanelContainer = null
@@ -172,16 +177,21 @@ const SFX_COUNTDOWN_BEEP_PATH := "res://assets/sfx/countdown_beep.wav"
 const SFX_COUNTDOWN_GO_PATH := "res://assets/sfx/countdown_go.wav"
 const SFX_WIN_FANFARE_PATH := "res://assets/sfx/win_fanfare.wav"
 const SFX_LOSE_TONE_PATH := "res://assets/sfx/lose_tone.wav"
+const SFX_MISSION_FAILED_WAH_PATH := "res://assets/sfx/mission_failed_wah.wav"
 
 var _beep_player: AudioStreamPlayer
 var _beep_low_wav: AudioStream
 var _beep_high_wav: AudioStream
 var _win_fanfare_wav: AudioStream
 var _lose_tone_wav: AudioStream
+var _mission_failed_wah_wav: AudioStream
 
 var _rewind_overlay: RewindIconOverlay = null
 var _cheer_overlay: CheerOverlay = null
 var _rewind_material: ShaderMaterial = null
+var _mission_failed_material: ShaderMaterial = null
+var _mission_failed_tween: Tween = null
+var _rewind_visual_active: bool = false
 
 var _result_backdrop: ColorRect
 var _result_panel: PanelContainer
@@ -730,13 +740,47 @@ func _build_game_stage() -> void:
 	_game_frame = PanelContainer.new()
 	_game_frame.name = "GameCanvasFrame"
 	_game_frame.mouse_filter = Control.MOUSE_FILTER_PASS
-	var frame_style := StyleBoxFlat.new()
-	frame_style.bg_color = Color.BLACK
-	frame_style.border_color = Color("#3a4b70")
-	frame_style.set_border_width_all(CANVAS_FRAME_BORDER)
-	frame_style.set_content_margin_all(CANVAS_FRAME_BORDER)
-	_game_frame.add_theme_stylebox_override("panel", frame_style)
+	_game_frame_style = StyleBoxFlat.new()
+	_game_frame_style.bg_color = Color.BLACK
+	_game_frame_style.border_color = Color("#3a4b70")
+	_game_frame_style.set_border_width_all(CANVAS_FRAME_BORDER)
+	_game_frame_style.set_content_margin_all(CANVAS_FRAME_BORDER)
+	_game_frame.add_theme_stylebox_override("panel", _game_frame_style)
 	_game_stage.add_child(_game_frame)
+
+	# Top-center Mission Failed indicator pill (shown when a prevent-win lose rule triggers)
+	var banner_anchor := CenterContainer.new()
+	banner_anchor.name = "MissionFailedAnchor"
+	banner_anchor.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	banner_anchor.offset_top = 10
+	banner_anchor.offset_bottom = 44
+	banner_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_anchor.z_index = 10
+	_game_stage.add_child(banner_anchor)
+
+	_mission_failed_banner = PanelContainer.new()
+	_mission_failed_banner.name = "MissionFailedBanner"
+	_mission_failed_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mission_failed_banner.visible = false
+	var mf_style := StyleBoxFlat.new()
+	mf_style.bg_color = Color(0.36, 0.08, 0.12, 0.92)
+	mf_style.border_color = Color("#ff5964")
+	mf_style.set_border_width_all(2)
+	mf_style.set_corner_radius_all(8)
+	mf_style.content_margin_left = 14
+	mf_style.content_margin_right = 14
+	mf_style.content_margin_top = 4
+	mf_style.content_margin_bottom = 4
+	_mission_failed_banner.add_theme_stylebox_override("panel", mf_style)
+	banner_anchor.add_child(_mission_failed_banner)
+
+	_mission_failed_label = Label.new()
+	_mission_failed_label.name = "MissionFailedLabel"
+	_mission_failed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mission_failed_label.add_theme_font_size_override("font_size", 14)
+	_mission_failed_label.add_theme_color_override("font_color", Color("#ffd6da"))
+	_mission_failed_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mission_failed_banner.add_child(_mission_failed_label)
 
 	screen_rect.reparent(_game_frame)
 	screen_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1240,6 +1284,7 @@ func _build_countdown_audio() -> void:
 	_beep_high_wav = load(SFX_COUNTDOWN_GO_PATH) as AudioStream
 	_win_fanfare_wav = load(SFX_WIN_FANFARE_PATH) as AudioStream
 	_lose_tone_wav = load(SFX_LOSE_TONE_PATH) as AudioStream
+	_mission_failed_wah_wav = load(SFX_MISSION_FAILED_WAH_PATH) as AudioStream
 
 
 func _build_result_overlay() -> void:
@@ -2296,11 +2341,27 @@ func _build_rewind_shader() -> void:
 		_rewind_material = ShaderMaterial.new()
 		_rewind_material.shader = shader
 		_rewind_material.set_shader_parameter("intensity", 1.0)
+	var mf_shader := load(MISSION_FAILED_SHADER_PATH) as Shader
+	if mf_shader != null:
+		_mission_failed_material = ShaderMaterial.new()
+		_mission_failed_material.shader = mf_shader
+		_mission_failed_material.set_shader_parameter("amount", 0.0)
+
+
+func _sync_screen_shader_material() -> void:
+	if screen_rect == null:
+		return
+	if _rewind_visual_active and _rewind_material != null:
+		screen_rect.material = _rewind_material
+	elif _mission_failed_active and _mission_failed_material != null:
+		screen_rect.material = _mission_failed_material
+	else:
+		screen_rect.material = null
 
 
 func _set_rewind_visual_active(active: bool) -> void:
-	if screen_rect != null:
-		screen_rect.material = _rewind_material if (active and _rewind_material != null) else null
+	_rewind_visual_active = active
+	_sync_screen_shader_material()
 	if _rewind_overlay != null:
 		_rewind_overlay.visible = active
 
@@ -2527,6 +2588,7 @@ func _begin_challenge_countdown() -> void:
 	_cancel_rewind()
 	_hide_pause_overlay()
 	_hide_result_overlay()
+	_set_mission_failed_indicator(false)
 	if _cheer_overlay != null:
 		_cheer_overlay.clear_effects()
 	if _rule_engine != null:
@@ -2755,6 +2817,8 @@ func _on_frame_completed() -> void:
 						mute_button.button_pressed
 					)
 		var status: String = eval_res.get("status", RuleEngine.STATUS_PLAYING)
+		if bool(eval_res.get("win_prevented", false)) and not _mission_failed_active:
+			_set_mission_failed_indicator(true, str(eval_res.get("win_prevented_message", "")))
 		if status == RuleEngine.STATUS_WIN:
 			_run_elapsed_sec = float(eval_res.get("elapsed_sec", _run_elapsed_sec))
 			_update_timer_label()
@@ -2974,8 +3038,41 @@ func _on_rom_file_selected(path: String) -> void:
 	_load_selected_rom(path)
 
 
+func _set_mission_failed_indicator(active: bool, message: String = "") -> void:
+	var was_active := _mission_failed_active
+	_mission_failed_active = active
+	if _mission_failed_banner != null:
+		_mission_failed_banner.visible = active
+	if _mission_failed_label != null and active:
+		var clean_msg := message.strip_edges()
+		if clean_msg.is_empty():
+			_mission_failed_label.text = "✕  MISSION FAILED"
+		else:
+			_mission_failed_label.text = "✕  MISSION FAILED — %s" % clean_msg
+	if _game_frame_style != null:
+		_game_frame_style.border_color = Color("#e04854") if active else Color("#3a4b70")
+	if _mission_failed_tween != null and _mission_failed_tween.is_running():
+		_mission_failed_tween.kill()
+		_mission_failed_tween = null
+	if _mission_failed_material != null:
+		if active:
+			if not was_active:
+				_mission_failed_material.set_shader_parameter("amount", 0.0)
+				_mission_failed_tween = create_tween()
+				_mission_failed_tween.tween_property(_mission_failed_material, "shader_parameter/amount", 1.0, 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+			else:
+				_mission_failed_material.set_shader_parameter("amount", 1.0)
+		else:
+			_mission_failed_material.set_shader_parameter("amount", 0.0)
+	if active and not was_active and not mute_button.button_pressed and _beep_player != null and _mission_failed_wah_wav != null:
+		_beep_player.stream = _mission_failed_wah_wav
+		_beep_player.play()
+	_sync_screen_shader_material()
+
+
 func _load_selected_rom(path: String) -> void:
 	_hide_result_overlay()
+	_set_mission_failed_indicator(false)
 	_active_challenge = null
 	_rule_engine = null
 	_run_active = false

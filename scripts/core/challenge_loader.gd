@@ -250,15 +250,19 @@ static func _parse_rule_list(raw_list: Variant, kind: String) -> Array[Dictionar
 		if kind == "lose":
 			entry["message"] = str(item.get("message", entry["name"])).strip_edges()
 			var effect := str(item.get("effect", "")).strip_edges().to_lower()
+			if effect == "prevent_win":
+				effect = "prevent-win"
 			var rewind_sec := -1.0
 			if item.has("rewind") and item["rewind"] != null:
 				rewind_sec = parse_duration_seconds(str(item["rewind"]))
 			if effect.is_empty():
 				effect = "rewind" if rewind_sec > 0.0 else "fail"
+			elif effect != "fail" and effect != "rewind" and effect != "prevent-win":
+				effect = "fail"
 			if effect == "rewind" and rewind_sec <= 0.0:
 				rewind_sec = 3.0
 			entry["effect"] = effect
-			entry["rewind_seconds"] = maxf(0.0, rewind_sec)
+			entry["rewind_seconds"] = maxf(0.0, rewind_sec) if effect == "rewind" else 0.0
 		elif kind == "cheer":
 			var ce := str(item.get("effect", "yay")).strip_edges().to_lower()
 			if not (ce in CHEER_EFFECTS):

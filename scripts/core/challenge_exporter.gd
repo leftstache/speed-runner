@@ -73,13 +73,16 @@ static func build_manifest_yaml(challenge: ChallengeData) -> String:
 			var forg_f := int(rule.get("forgiveness_frames", 0))
 			if forg_f > 0:
 				lines.append("      forgiveness-frames: %d" % forg_f)
-			if str(rule.get("effect", "fail")) == "rewind":
+			var lose_effect := str(rule.get("effect", "fail")).strip_edges().to_lower()
+			if lose_effect == "rewind":
 				lines.append("      effect: rewind")
 				var rw := float(rule.get("rewind_seconds", 3.0))
 				if is_equal_approx(rw, round(rw)):
 					lines.append("      rewind: %ds" % int(round(rw)))
 				else:
 					lines.append("      rewind: %.2fs" % rw)
+			elif lose_effect == "prevent-win" or lose_effect == "prevent_win":
+				lines.append("      effect: prevent-win")
 			lines.append("      values:")
 			var values: Variant = rule.get("values", [])
 			if values is Array:
@@ -99,13 +102,16 @@ static func build_manifest_yaml(challenge: ChallengeData) -> String:
 			var forg_f := int(rule.get("forgiveness_frames", 0))
 			if forg_f > 0:
 				lines.append("      forgiveness-frames: %d" % forg_f)
-			if str(rule.get("effect", "fail")) == "rewind":
+			var lose_effect := str(rule.get("effect", "fail")).strip_edges().to_lower()
+			if lose_effect == "rewind":
 				lines.append("      effect: rewind")
 				var rw := float(rule.get("rewind_seconds", 3.0))
 				if is_equal_approx(rw, round(rw)):
 					lines.append("      rewind: %ds" % int(round(rw)))
 				else:
 					lines.append("      rewind: %.2fs" % rw)
+			elif lose_effect == "prevent-win" or lose_effect == "prevent_win":
+				lines.append("      effect: prevent-win")
 			lines.append("      values:")
 			var values: Variant = rule.get("values", [])
 			if values is Array:

@@ -1196,6 +1196,7 @@ func add_rule_row(is_win: bool, initial_name: String = "", initial_exprs: String
 		effect_opt = OptionButton.new()
 		effect_opt.add_item("Fail", 0)
 		effect_opt.add_item("Rewind", 1)
+		effect_opt.add_item("Prevent Win", 2)
 		effect_opt.focus_mode = Control.FOCUS_NONE
 		eff_row.add_child(effect_opt)
 
@@ -1346,13 +1347,17 @@ func _collect_rules(rows: Array[Dictionary], include_message: bool) -> Array[Dic
 			var msg := msg_edit.text.strip_edges() if msg_edit != null else ""
 			entry["message"] = msg if not msg.is_empty() else rname
 			var eff_opt: OptionButton = row.get("effect_opt", null)
-			var is_rw := eff_opt != null and eff_opt.selected == 1
-			entry["effect"] = "rewind" if is_rw else "fail"
-			if is_rw:
+			var eff_idx := eff_opt.selected if eff_opt != null else 0
+			if eff_idx == 1:
+				entry["effect"] = "rewind"
 				var rw_edit: LineEdit = row.get("rewind_edit", null)
 				var rw_sec := ChallengeLoader.parse_duration_seconds(rw_edit.text) if rw_edit != null else 3.0
 				entry["rewind_seconds"] = rw_sec if rw_sec > 0.0 else 3.0
+			elif eff_idx == 2:
+				entry["effect"] = "prevent-win"
+				entry["rewind_seconds"] = 0.0
 			else:
+				entry["effect"] = "fail"
 				entry["rewind_seconds"] = 0.0
 		out.append(entry)
 	return out
