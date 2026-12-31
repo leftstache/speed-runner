@@ -13,296 +13,296 @@ var leaderboards_path: String = LEADERBOARDS_PATH
 
 
 func load_all() -> void:
-	_load_settings()
-	_load_leaderboards()
+  _load_settings()
+  _load_leaderboards()
 
 
 func _load_settings() -> void:
-	var default_dir := get_default_collection_directory()
-	var legacy_default_dir := _normalize_dir_path(CoreResolver.get_app_data_dir())
-	_settings = {
-		"rom_directories": [],
-		"challenge_directory": default_dir,
-		"collection_directories": [],
-	}
-	if not FileAccess.file_exists(settings_path):
-		return
-	var text := FileAccess.get_file_as_string(settings_path)
-	var parsed: Variant = JSON.parse_string(text)
-	if parsed is Dictionary:
-		if parsed.has("rom_directories") and parsed["rom_directories"] is Array:
-			_settings["rom_directories"] = parsed["rom_directories"]
-		if parsed.has("collection_directories") and parsed["collection_directories"] is Array:
-			_settings["collection_directories"] = parsed["collection_directories"]
-		if parsed.has("challenge_directory") and not str(parsed["challenge_directory"]).strip_edges().is_empty():
-			var loaded_dir := _normalize_dir_path(str(parsed["challenge_directory"]))
-			if loaded_dir == legacy_default_dir:
-				loaded_dir = default_dir
-			_settings["challenge_directory"] = loaded_dir
+  var default_dir := get_default_collection_directory()
+  var legacy_default_dir := _normalize_dir_path(CoreResolver.get_app_data_dir())
+  _settings = {
+    "rom_directories": [],
+    "challenge_directory": default_dir,
+    "collection_directories": [],
+  }
+  if not FileAccess.file_exists(settings_path):
+    return
+  var text := FileAccess.get_file_as_string(settings_path)
+  var parsed: Variant = JSON.parse_string(text)
+  if parsed is Dictionary:
+    if parsed.has("rom_directories") and parsed["rom_directories"] is Array:
+      _settings["rom_directories"] = parsed["rom_directories"]
+    if parsed.has("collection_directories") and parsed["collection_directories"] is Array:
+      _settings["collection_directories"] = parsed["collection_directories"]
+    if parsed.has("challenge_directory") and not str(parsed["challenge_directory"]).strip_edges().is_empty():
+      var loaded_dir := _normalize_dir_path(str(parsed["challenge_directory"]))
+      if loaded_dir == legacy_default_dir:
+        loaded_dir = default_dir
+      _settings["challenge_directory"] = loaded_dir
 
 
 func save_settings() -> Error:
-	var file := FileAccess.open(settings_path, FileAccess.WRITE)
-	if file == null:
-		return FileAccess.get_open_error()
-	file.store_string(JSON.stringify(_settings, "\t"))
-	file.close()
-	return OK
+  var file := FileAccess.open(settings_path, FileAccess.WRITE)
+  if file == null:
+    return FileAccess.get_open_error()
+  file.store_string(JSON.stringify(_settings, "\t"))
+  file.close()
+  return OK
 
 
 func get_rom_directories() -> PackedStringArray:
-	var out: PackedStringArray = []
-	var raw: Variant = _settings.get("rom_directories", [])
-	if raw is Array:
-		for item in raw:
-			var p := str(item).strip_edges()
-			if not p.is_empty():
-				out.append(p)
-	return out
+  var out: PackedStringArray = []
+  var raw: Variant = _settings.get("rom_directories", [])
+  if raw is Array:
+    for item in raw:
+      var p := str(item).strip_edges()
+      if not p.is_empty():
+        out.append(p)
+  return out
 
 
 func has_rom_directories() -> bool:
-	return not get_rom_directories().is_empty()
+  return not get_rom_directories().is_empty()
 
 
 func add_rom_directory(dir_path: String) -> bool:
-	var clean := dir_path.strip_edges().simplify_path()
-	if clean.is_empty():
-		return false
-	var dirs := get_rom_directories()
-	if dirs.has(clean):
-		return false
-	dirs.append(clean)
-	_settings["rom_directories"] = Array(dirs)
-	save_settings()
-	return true
+  var clean := dir_path.strip_edges().simplify_path()
+  if clean.is_empty():
+    return false
+  var dirs := get_rom_directories()
+  if dirs.has(clean):
+    return false
+  dirs.append(clean)
+  _settings["rom_directories"] = Array(dirs)
+  save_settings()
+  return true
 
 
 func remove_rom_directory(dir_path: String) -> bool:
-	var clean := dir_path.strip_edges().simplify_path()
-	var dirs := get_rom_directories()
-	var idx := dirs.find(clean)
-	if idx < 0:
-		return false
-	dirs.remove_at(idx)
-	_settings["rom_directories"] = Array(dirs)
-	save_settings()
-	return true
+  var clean := dir_path.strip_edges().simplify_path()
+  var dirs := get_rom_directories()
+  var idx := dirs.find(clean)
+  if idx < 0:
+    return false
+  dirs.remove_at(idx)
+  _settings["rom_directories"] = Array(dirs)
+  save_settings()
+  return true
 
 
 static func _normalize_dir_path(dir_path: String) -> String:
-	var clean := dir_path.strip_edges().simplify_path()
-	while clean.length() > 1 and (clean.ends_with("/") or clean.ends_with("\\")):
-		clean = clean.substr(0, clean.length() - 1)
-	return clean
+  var clean := dir_path.strip_edges().simplify_path()
+  while clean.length() > 1 and (clean.ends_with("/") or clean.ends_with("\\")):
+    clean = clean.substr(0, clean.length() - 1)
+  return clean
 
 
 func get_default_collection_directory() -> String:
-	return _normalize_dir_path(CoreResolver.get_app_data_dir().path_join("default_challenges"))
+  return _normalize_dir_path(CoreResolver.get_app_data_dir().path_join("default_challenges"))
 
 
 func get_cloned_collections_root() -> String:
-	var root_dir := _normalize_dir_path(CoreResolver.get_app_data_dir().path_join("challenges"))
-	DirAccess.make_dir_recursive_absolute(root_dir)
-	return root_dir
+  var root_dir := _normalize_dir_path(CoreResolver.get_app_data_dir().path_join("challenges"))
+  DirAccess.make_dir_recursive_absolute(root_dir)
+  return root_dir
 
 
 func get_challenge_directory() -> String:
-	var path := _normalize_dir_path(str(_settings.get("challenge_directory", get_default_collection_directory())))
-	if path.is_empty():
-		path = get_default_collection_directory()
-	DirAccess.make_dir_recursive_absolute(path)
-	return path
+  var path := _normalize_dir_path(str(_settings.get("challenge_directory", get_default_collection_directory())))
+  if path.is_empty():
+    path = get_default_collection_directory()
+  DirAccess.make_dir_recursive_absolute(path)
+  return path
 
 
 func set_challenge_directory(dir_path: String) -> void:
-	set_active_collection_directory(dir_path)
+  set_active_collection_directory(dir_path)
 
 
 func get_collection_directories() -> PackedStringArray:
-	var default_dir := get_default_collection_directory()
-	DirAccess.make_dir_recursive_absolute(default_dir)
-	var out: PackedStringArray = [default_dir]
-	var raw: Variant = _settings.get("collection_directories", [])
-	if raw is Array:
-		for item in raw:
-			var clean := _normalize_dir_path(str(item))
-			if not clean.is_empty() and not out.has(clean):
-				out.append(clean)
-	var active := _normalize_dir_path(str(_settings.get("challenge_directory", default_dir)))
-	if not active.is_empty() and not out.has(active):
-		out.append(active)
-	return out
+  var default_dir := get_default_collection_directory()
+  DirAccess.make_dir_recursive_absolute(default_dir)
+  var out: PackedStringArray = [default_dir]
+  var raw: Variant = _settings.get("collection_directories", [])
+  if raw is Array:
+    for item in raw:
+      var clean := _normalize_dir_path(str(item))
+      if not clean.is_empty() and not out.has(clean):
+        out.append(clean)
+  var active := _normalize_dir_path(str(_settings.get("challenge_directory", default_dir)))
+  if not active.is_empty() and not out.has(active):
+    out.append(active)
+  return out
 
 
 func add_collection_directory(dir_path: String) -> bool:
-	var clean := _normalize_dir_path(dir_path)
-	if clean.is_empty():
-		return false
-	var default_dir := get_default_collection_directory()
-	if clean == default_dir:
-		return false
-	var saved: Array = []
-	var raw: Variant = _settings.get("collection_directories", [])
-	if raw is Array:
-		for item in raw:
-			var p := _normalize_dir_path(str(item))
-			if not p.is_empty() and p != default_dir and not saved.has(p):
-				saved.append(p)
-	if saved.has(clean):
-		return false
-	saved.append(clean)
-	_settings["collection_directories"] = saved
-	save_settings()
-	return true
+  var clean := _normalize_dir_path(dir_path)
+  if clean.is_empty():
+    return false
+  var default_dir := get_default_collection_directory()
+  if clean == default_dir:
+    return false
+  var saved: Array = []
+  var raw: Variant = _settings.get("collection_directories", [])
+  if raw is Array:
+    for item in raw:
+      var p := _normalize_dir_path(str(item))
+      if not p.is_empty() and p != default_dir and not saved.has(p):
+        saved.append(p)
+  if saved.has(clean):
+    return false
+  saved.append(clean)
+  _settings["collection_directories"] = saved
+  save_settings()
+  return true
 
 
 func remove_collection_directory(dir_path: String) -> bool:
-	var clean := _normalize_dir_path(dir_path)
-	var default_dir := get_default_collection_directory()
-	if clean.is_empty() or clean == default_dir:
-		return false
-	var saved: Array = []
-	var raw: Variant = _settings.get("collection_directories", [])
-	var removed := false
-	if raw is Array:
-		for item in raw:
-			var p := _normalize_dir_path(str(item))
-			if p == clean:
-				removed = true
-			elif not p.is_empty() and p != default_dir and not saved.has(p):
-				saved.append(p)
-	var active := _normalize_dir_path(str(_settings.get("challenge_directory", default_dir)))
-	if active == clean:
-		_settings["challenge_directory"] = default_dir
-		removed = true
-	if not removed:
-		return false
-	_settings["collection_directories"] = saved
-	save_settings()
-	return true
+  var clean := _normalize_dir_path(dir_path)
+  var default_dir := get_default_collection_directory()
+  if clean.is_empty() or clean == default_dir:
+    return false
+  var saved: Array = []
+  var raw: Variant = _settings.get("collection_directories", [])
+  var removed := false
+  if raw is Array:
+    for item in raw:
+      var p := _normalize_dir_path(str(item))
+      if p == clean:
+        removed = true
+      elif not p.is_empty() and p != default_dir and not saved.has(p):
+        saved.append(p)
+  var active := _normalize_dir_path(str(_settings.get("challenge_directory", default_dir)))
+  if active == clean:
+    _settings["challenge_directory"] = default_dir
+    removed = true
+  if not removed:
+    return false
+  _settings["collection_directories"] = saved
+  save_settings()
+  return true
 
 
 func set_active_collection_directory(dir_path: String) -> void:
-	var clean := _normalize_dir_path(dir_path)
-	if clean.is_empty():
-		return
-	var default_dir := get_default_collection_directory()
-	if clean != default_dir:
-		add_collection_directory(clean)
-	_settings["challenge_directory"] = clean
-	DirAccess.make_dir_recursive_absolute(clean)
-	save_settings()
+  var clean := _normalize_dir_path(dir_path)
+  if clean.is_empty():
+    return
+  var default_dir := get_default_collection_directory()
+  if clean != default_dir:
+    add_collection_directory(clean)
+  _settings["challenge_directory"] = clean
+  DirAccess.make_dir_recursive_absolute(clean)
+  save_settings()
 
 
 func get_active_collection() -> ChallengeCollection:
-	return ChallengeCollection.load_from_directory(get_challenge_directory(), get_default_collection_directory())
+  return ChallengeCollection.load_from_directory(get_challenge_directory(), get_default_collection_directory())
 
 
 func get_all_collections() -> Array[ChallengeCollection]:
-	var out: Array[ChallengeCollection] = []
-	var default_dir := get_default_collection_directory()
-	for dir_path in get_collection_directories():
-		out.append(ChallengeCollection.load_from_directory(dir_path, default_dir))
-	return out
+  var out: Array[ChallengeCollection] = []
+  var default_dir := get_default_collection_directory()
+  for dir_path in get_collection_directories():
+    out.append(ChallengeCollection.load_from_directory(dir_path, default_dir))
+  return out
 
 
 func open_challenge_directory() -> Error:
-	var dir_path := get_challenge_directory()
-	return OS.shell_open(dir_path)
+  var dir_path := get_challenge_directory()
+  return OS.shell_open(dir_path)
 
 
 func _load_leaderboards() -> void:
-	_leaderboards = {}
-	if not FileAccess.file_exists(leaderboards_path):
-		return
-	var text := FileAccess.get_file_as_string(leaderboards_path)
-	var parsed: Variant = JSON.parse_string(text)
-	if parsed is Dictionary \
-			and int(parsed.get("version", 0)) == LEADERBOARDS_SCHEMA_VERSION \
-			and parsed.get("challenges", null) is Dictionary:
-		_leaderboards = parsed["challenges"]
+  _leaderboards = {}
+  if not FileAccess.file_exists(leaderboards_path):
+    return
+  var text := FileAccess.get_file_as_string(leaderboards_path)
+  var parsed: Variant = JSON.parse_string(text)
+  if parsed is Dictionary \
+      and int(parsed.get("version", 0)) == LEADERBOARDS_SCHEMA_VERSION \
+      and parsed.get("challenges", null) is Dictionary:
+    _leaderboards = parsed["challenges"]
 
 
 func save_leaderboards() -> Error:
-	var file := FileAccess.open(leaderboards_path, FileAccess.WRITE)
-	if file == null:
-		return FileAccess.get_open_error()
-	var payload := {
-		"version": LEADERBOARDS_SCHEMA_VERSION,
-		"challenges": _leaderboards,
-	}
-	file.store_string(JSON.stringify(payload, "\t"))
-	file.close()
-	return OK
+  var file := FileAccess.open(leaderboards_path, FileAccess.WRITE)
+  if file == null:
+    return FileAccess.get_open_error()
+  var payload := {
+    "version": LEADERBOARDS_SCHEMA_VERSION,
+    "challenges": _leaderboards,
+  }
+  file.store_string(JSON.stringify(payload, "\t"))
+  file.close()
+  return OK
 
 
 func clear_leaderboard(challenge_key: String) -> void:
-	if _leaderboards.has(challenge_key):
-		_leaderboards.erase(challenge_key)
-		save_leaderboards()
+  if _leaderboards.has(challenge_key):
+    _leaderboards.erase(challenge_key)
+    save_leaderboards()
 
 
 func get_top_times(challenge_key: String, limit: int = 5) -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	var entries: Variant = _leaderboards.get(challenge_key, [])
-	if not (entries is Array):
-		return out
-	var count := mini(limit, entries.size())
-	for i in range(count):
-		if entries[i] is Dictionary:
-			out.append(entries[i])
-	return out
+  var out: Array[Dictionary] = []
+  var entries: Variant = _leaderboards.get(challenge_key, [])
+  if not (entries is Array):
+    return out
+  var count := mini(limit, entries.size())
+  for i in range(count):
+    if entries[i] is Dictionary:
+      out.append(entries[i])
+  return out
 
 
 func record_time(challenge_key: String, time_ms: int) -> Dictionary:
-	var entries: Array = []
-	var raw: Variant = _leaderboards.get(challenge_key, [])
-	if raw is Array:
-		entries = raw.duplicate(true)
+  var entries: Array = []
+  var raw: Variant = _leaderboards.get(challenge_key, [])
+  if raw is Array:
+    entries = raw.duplicate(true)
 
-	var new_entry := {
-		"time_ms": time_ms,
-		"achieved_at": format_utc_timestamp_now(),
-	}
+  var new_entry := {
+    "time_ms": time_ms,
+    "achieved_at": format_utc_timestamp_now(),
+  }
 
-	var insert_idx := entries.size()
-	for i in range(entries.size()):
-		if int(entries[i].get("time_ms", 0)) > time_ms:
-			insert_idx = i
-			break
-	entries.insert(insert_idx, new_entry)
-	_leaderboards[challenge_key] = entries
-	save_leaderboards()
+  var insert_idx := entries.size()
+  for i in range(entries.size()):
+    if int(entries[i].get("time_ms", 0)) > time_ms:
+      insert_idx = i
+      break
+  entries.insert(insert_idx, new_entry)
+  _leaderboards[challenge_key] = entries
+  save_leaderboards()
 
-	var window_start := maxi(0, insert_idx - 5)
-	var window_end := mini(entries.size(), insert_idx + 6)
-	var window: Array[Dictionary] = []
-	for i in range(window_start, window_end):
-		var row: Dictionary = entries[i].duplicate()
-		row["rank"] = i + 1
-		row["is_current"] = (i == insert_idx)
-		window.append(row)
+  var window_start := maxi(0, insert_idx - 5)
+  var window_end := mini(entries.size(), insert_idx + 6)
+  var window: Array[Dictionary] = []
+  for i in range(window_start, window_end):
+    var row: Dictionary = entries[i].duplicate()
+    row["rank"] = i + 1
+    row["is_current"] = (i == insert_idx)
+    window.append(row)
 
-	return {
-		"rank": insert_idx + 1,
-		"total": entries.size(),
-		"window": window,
-	}
+  return {
+    "rank": insert_idx + 1,
+    "total": entries.size(),
+    "window": window,
+  }
 
 
 static func format_utc_timestamp_now() -> String:
-	return Time.get_datetime_string_from_system(true) + "Z"
+  return Time.get_datetime_string_from_system(true) + "Z"
 
 
 static func format_time_ms(time_ms: int) -> String:
-	var clamped := maxi(0, time_ms)
-	@warning_ignore("integer_division")
-	var total_sec := clamped / 1000
-	var ms := clamped % 1000
-	if total_sec >= 60:
-		@warning_ignore("integer_division")
-		var minutes := total_sec / 60
-		var secs := total_sec % 60
-		return "%d:%02d.%03d" % [minutes, secs, ms]
-	return "%d.%03ds" % [total_sec, ms]
+  var clamped := maxi(0, time_ms)
+  @warning_ignore("integer_division")
+  var total_sec := clamped / 1000
+  var ms := clamped % 1000
+  if total_sec >= 60:
+    @warning_ignore("integer_division")
+    var minutes := total_sec / 60
+    var secs := total_sec % 60
+    return "%d:%02d.%03d" % [minutes, secs, ms]
+  return "%d.%03ds" % [total_sec, ms]
