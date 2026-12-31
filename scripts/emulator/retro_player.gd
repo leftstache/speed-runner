@@ -163,6 +163,7 @@ var _sidebar_desc_label: Label = null
 var _sidebar_medals_row: HFlowContainer = null
 var _sidebar_best_label: Label = null
 var _sidebar_top_scores_box: VBoxContainer = null
+var _controller_indicator: ControllerIndicator = null
 var _cached_best_time_ms: int = -1
 var _countdown_overlay: Control
 var _countdown_dim: ColorRect
@@ -311,11 +312,14 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	if _pause_showing:
+		_set_controller_indicator_mask(0)
 		return
 	if _result_showing:
+		_set_controller_indicator_mask(0)
 		_update_score_reset_hold(delta)
 		return
 	if _rewinding:
+		_set_controller_indicator_mask(0)
 		if _active_challenge != null and _run_active:
 			_run_elapsed_sec += delta
 			_update_timer_label()
@@ -329,7 +333,14 @@ func _process(delta: float) -> void:
 			return
 		_process_studio_hold_rewind(delta)
 		return
-	if not host.is_running() or host.is_paused() or _in_countdown:
+	if not host.is_running():
+		_set_controller_indicator_mask(0)
+		return
+	if _in_countdown:
+		_set_controller_indicator_mask(_read_current_input_mask())
+		return
+	if host.is_paused():
+		_set_controller_indicator_mask(0)
 		return
 
 	if _active_challenge != null and _run_active:
@@ -343,13 +354,36 @@ func _process(delta: float) -> void:
 
 	if _creator_panel != null and _creator_panel.is_text_input_focused():
 		host.clear_inputs()
+		_set_controller_indicator_mask(0)
 		return
 
+	var mask := _read_current_input_mask()
+	host.set_input_mask(0, mask)
+	_set_controller_indicator_mask(mask)
+
+
+func _read_current_input_mask() -> int:
 	var mask := 0
 	for action_name in _active_input_map:
 		if Input.is_action_pressed(action_name):
 			mask |= (1 << int(_active_input_map[action_name]))
-	host.set_input_mask(0, mask)
+	return mask
+
+
+func _set_controller_indicator_mask(mask: int) -> void:
+	if _controller_indicator != null:
+		_controller_indicator.set_button_mask(mask)
+
+
+func _sync_controller_indicator_console(core_name: String) -> void:
+	if _controller_indicator == null:
+		return
+	if _is_snes_core(core_name):
+		_controller_indicator.set_console_type(ControllerIndicator.CONSOLE_SNES)
+	elif _is_gb_core(core_name):
+		_controller_indicator.set_console_type(ControllerIndicator.CONSOLE_GB)
+	else:
+		_controller_indicator.set_console_type(ControllerIndicator.CONSOLE_NES)
 
 
 const GAMEPLAY_BLOCKED_UI_ACTIONS := [
@@ -922,6 +956,13 @@ func _setup_challenge_play_layout() -> void:
 	bottom_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	bottom_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	right_vbox.add_child(bottom_spacer)
+
+	_controller_indicator = ControllerIndicator.new()
+	_controller_indicator.name = "ControllerIndicator"
+	_controller_indicator.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_controller_indicator.size_flags_vertical = Control.SIZE_SHRINK_END
+	right_vbox.add_child(_controller_indicator)
+	_sync_controller_indicator_console(_active_challenge.core if _active_challenge != null else _current_core_name)
 
 	_refresh_sidebar_metadata()
 
@@ -2628,6 +2669,7 @@ func _select_input_map_for_core(core_name: String) -> void:
 	else:
 		_active_input_map = STANDARD_ACTION_TO_BUTTON
 		controls_hint_label.text = "D-Pad | ABXY (X/Z/S/A) | L/R (Q/W) | Start: Enter | F5/F9: State"
+	_sync_controller_indicator_console(core_name)
 
 
 func _find_default_rom() -> String:
