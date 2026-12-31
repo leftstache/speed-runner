@@ -14,9 +14,14 @@ This project should be used to play games you legally own and have acquired in l
 For example, [HomeBrew NES games](https://itch.io/c/632436/nes-homebrew-games) or creating your own
 backups using your own cartridge reader.
 
+# Prerequisites
+
+1. [git](https://git-scm.com/): for managing Challenge Collections. Technically optional, but is the most convinient way to download and update challenges.
+2. [7z](https://www.7-zip.org/): Required only for 7z archived roms. If you do not have those, then it's not required.
+
 # Installation
 
-TODO
+Download from the Releases page, run the executable file! The app will guide you through some first time configuration (configuring your ROM collection, configuring your Challenge collections).
 
 # Build
 
@@ -221,73 +226,4 @@ scons platform=macos target=template_release arch=universal osxcross_sdk=darwin2
 
 # Challenge Format
 
-Each "challenge" is a zip file that contains a manifest file and a save-state file as well as a banner/icon png file.
-
-Files :
-
-- starting-state.state
-- manifest.yml
-- icon.png
-- banner.png
-
-`manifest.yml`
-
-```yaml
-name: Some NES Game Get Item Challenge
-details: |
-  See how fast you can grab a powerup!
-core: fceumm  # libretro core name (save states are core-specific, e.g. fceumm, snes9x, gambatte)
-rom: 
-  description: some-nes-game.nes
-  sha256: abc123
-rules:
-	time-limit: 10s  # optional rule. If present the player loses after this much time ellapses
-	win-state:
-		# each item in list is considered an "AND" (all rules must be met to win)
-		- name: Has powerup
-		  delay: 45  # optional: wait N emulated frames after rule is met (e.g. for powerup/death animation)
-		  values: 
-			# each value inside a rule is considered an "OR" (any match satisfies this rule)
-			# `$` references memory locations. Basic math (+, -, *, /, %), bitwise (&, |, ^, ~, <<, >>), comparisons (==, !=, <, >, <=, >=), and parentheses are supported. It's not a full scripting language.
-			# supported
-			- "$0756 == 0x01"
-			- "$0756 == 0x02"
-	lose-state:
-		- name: Has gone too far in the level
-		  message: "Out of bounds!"
-		  effect: fail  # optional: "fail" (default) or "rewind"
-		  # rewind: 3s  # when effect is "rewind" (or if set, implies effect: rewind), rewinds N seconds instead of ending the run
-		  values:
-			- "($006D * 256) + $0086 > 500"  # the player has gone over 500px to the right
-```
-
-## Game Design
-
-The game's main menu has a Create and Play options.
-
-### Play
-
-On first load the player chooses a directory (or directories) where all their games are located.
-Each of those games (ROMs) will have their SHA checked and cached.
-
-The player has a button to open the "Challenge Directory" in their OS's file explorer app.
-The player will put the challenge zip files into this directory.
-
-Each challenge is associated with the ROMs in the directory selected. Any challenges without
-a matching ROM will be highlighted and the Description and SHA should be displayed so the user knows
-what they are missing.
-
-Each Challenge shows it's "icon.png" file with the name. When the player selects that challenge a popup is shown
-with the banner.png and the "details" text, a local leaderboard (top 5 times) and an option to "Play!"
-or go "Back". Back will close the popup.
-
-Choosing "Play" will load the matching rom, load the save state from the zip, present the player with a "3, 2, 1 GO!",
-and then when any of the winning-state or losing-steate rules are met, then the appropriate action is taken.
-
-#### Lose Action
-
-If the player loses, they are given the "message" for that rule. After they press the A button it will reset the challenge and present with the "3, 2, 1 GO!". B Button will take them back to the challenge screen.
-
-#### Win Action
-
-Shows the player where they stand in the local leader board (maybe the 5 worse and 5 better than them?), then A button retries and B button goes back to challenge screen.
+See [CHALLENGES.md](./CHALLENGES.md) to learn how to set up a challenge.
