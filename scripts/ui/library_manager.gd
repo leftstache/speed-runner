@@ -1,7 +1,11 @@
 extends Control
 
 
-const MAX_VISIBLE_ROM_CARDS := 200
+const ROMS_PER_PAGE := 50
+const LETTER_BUCKETS := [
+	"#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+	"N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+]
 
 var _downloader: CoreDownloader
 var _tabs: TabContainer
@@ -9,11 +13,28 @@ var _status_label: Label
 
 # ROMs tab controls
 var _rom_dirs_box: VBoxContainer
+var _dir_filter_box: HFlowContainer
+var _letter_filter_box: HFlowContainer
 var _rom_search_edit: LineEdit
 var _rom_count_label: Label
+var _rom_scroll: ScrollContainer
 var _rom_list_box: VBoxContainer
+var _rom_pager_row: HBoxContainer
+var _rom_page_first_btn: Button
+var _rom_page_prev_btn: Button
+var _rom_page_label: Label
+var _rom_page_next_btn: Button
+var _rom_page_last_btn: Button
 var _rom_dir_dialog: FileDialog
 var _all_roms: Array[Dictionary] = []
+var _selected_dir_filter: String = ""
+var _selected_letter_filter: String = ""
+var _rom_page: int = 0
+var _rom_total_pages: int = 1
+var _available_dir_names: Array[String] = []
+var _dir_counts: Dictionary = {}
+var _dir_letter_counts: Dictionary = {}
+var _total_letter_counts: Dictionary = {}
 
 # Cores tab controls
 var _download_panel: PanelContainer
@@ -181,7 +202,53 @@ func _build_roms_tab() -> void:
 	_rom_dirs_box.add_theme_constant_override("separation", 4)
 	dirs_panel.add_child(_rom_dirs_box)
 
-	# Filter bar
+	# Directory + First-Letter button filters (both must be chosen before listing ROMs)
+	var quick_filters_panel := _make_card_panel("#161924", "#2a3044")
+	vbox.add_child(quick_filters_panel)
+
+	var quick_filters_vbox := VBoxContainer.new()
+	quick_filters_vbox.add_theme_constant_override("separation", 8)
+	quick_filters_panel.add_child(quick_filters_vbox)
+
+	var dir_row := HBoxContainer.new()
+	dir_row.add_theme_constant_override("separation", 8)
+	quick_filters_vbox.add_child(dir_row)
+
+	var dir_lbl := Label.new()
+	dir_lbl.text = "Folder:"
+	dir_lbl.custom_minimum_size = Vector2(54, 0)
+	dir_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	dir_lbl.add_theme_font_size_override("font_size", 12)
+	dir_lbl.modulate = Color(0.72, 0.78, 0.90)
+	dir_row.add_child(dir_lbl)
+
+	_dir_filter_box = HFlowContainer.new()
+	_dir_filter_box.name = "DirFilterBox"
+	_dir_filter_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dir_filter_box.add_theme_constant_override("h_separation", 6)
+	_dir_filter_box.add_theme_constant_override("v_separation", 6)
+	dir_row.add_child(_dir_filter_box)
+
+	var letter_row := HBoxContainer.new()
+	letter_row.add_theme_constant_override("separation", 8)
+	quick_filters_vbox.add_child(letter_row)
+
+	var letter_lbl := Label.new()
+	letter_lbl.text = "Letter:"
+	letter_lbl.custom_minimum_size = Vector2(54, 0)
+	letter_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	letter_lbl.add_theme_font_size_override("font_size", 12)
+	letter_lbl.modulate = Color(0.72, 0.78, 0.90)
+	letter_row.add_child(letter_lbl)
+
+	_letter_filter_box = HFlowContainer.new()
+	_letter_filter_box.name = "LetterFilterBox"
+	_letter_filter_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_letter_filter_box.add_theme_constant_override("h_separation", 4)
+	_letter_filter_box.add_theme_constant_override("v_separation", 4)
+	letter_row.add_child(_letter_filter_box)
+
+	# Keyword filter bar
 	var filter_row := HBoxContainer.new()
 	filter_row.add_theme_constant_override("separation", 10)
 	vbox.add_child(filter_row)
@@ -191,7 +258,10 @@ func _build_roms_tab() -> void:
 	_rom_search_edit.placeholder_text = "Filter ROMs by filename, system (NES / SNES / GB), or SHA-256..."
 	_rom_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rom_search_edit.clear_button_enabled = true
-	_rom_search_edit.text_changed.connect(func(_new_text: String) -> void: _populate_rom_list())
+	_rom_search_edit.text_changed.connect(func(_new_text: String) -> void:
+		_rom_page = 0
+		_populate_rom_list()
+	)
 	filter_row.add_child(_rom_search_edit)
 
 	_rom_count_label = Label.new()
@@ -200,16 +270,57 @@ func _build_roms_tab() -> void:
 	filter_row.add_child(_rom_count_label)
 
 	# Scrollable ROM list
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.add_child(scroll)
+	_rom_scroll = ScrollContainer.new()
+	_rom_scroll.name = "RomListScroll"
+	_rom_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_rom_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_child(_rom_scroll)
 
 	_rom_list_box = VBoxContainer.new()
 	_rom_list_box.name = "RomListBox"
 	_rom_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rom_list_box.add_theme_constant_override("separation", 8)
-	scroll.add_child(_rom_list_box)
+	_rom_scroll.add_child(_rom_list_box)
+
+	# Pinned pagination controls bar
+	_rom_pager_row = HBoxContainer.new()
+	_rom_pager_row.name = "RomPagerRow"
+	_rom_pager_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_rom_pager_row.add_theme_constant_override("separation", 8)
+	_rom_pager_row.visible = false
+	vbox.add_child(_rom_pager_row)
+
+	_rom_page_first_btn = Button.new()
+	_rom_page_first_btn.name = "RomPageFirstBtn"
+	_rom_page_first_btn.text = "« First"
+	_rom_page_first_btn.pressed.connect(func() -> void: _set_rom_page(0))
+	_rom_pager_row.add_child(_rom_page_first_btn)
+
+	_rom_page_prev_btn = Button.new()
+	_rom_page_prev_btn.name = "RomPagePrevBtn"
+	_rom_page_prev_btn.text = "‹ Prev"
+	_rom_page_prev_btn.pressed.connect(func() -> void: _set_rom_page(_rom_page - 1))
+	_rom_pager_row.add_child(_rom_page_prev_btn)
+
+	_rom_page_label = Label.new()
+	_rom_page_label.name = "RomPageLabel"
+	_rom_page_label.custom_minimum_size = Vector2(120, 0)
+	_rom_page_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rom_page_label.add_theme_font_size_override("font_size", 13)
+	_rom_page_label.modulate = Color(0.84, 0.88, 0.96)
+	_rom_pager_row.add_child(_rom_page_label)
+
+	_rom_page_next_btn = Button.new()
+	_rom_page_next_btn.name = "RomPageNextBtn"
+	_rom_page_next_btn.text = "Next ›"
+	_rom_page_next_btn.pressed.connect(func() -> void: _set_rom_page(_rom_page + 1))
+	_rom_pager_row.add_child(_rom_page_next_btn)
+
+	_rom_page_last_btn = Button.new()
+	_rom_page_last_btn.name = "RomPageLastBtn"
+	_rom_page_last_btn.text = "Last »"
+	_rom_page_last_btn.pressed.connect(func() -> void: _set_rom_page(_rom_total_pages - 1))
+	_rom_pager_row.add_child(_rom_page_last_btn)
 
 
 func _build_cores_tab() -> void:
@@ -319,33 +430,259 @@ func _refresh_roms_tab() -> void:
 			_rom_dirs_box.add_child(row)
 
 	_all_roms = AppState.rom_library.get_all_roms()
+	_rebuild_rom_filter_index()
 	_tabs.set_tab_title(0, "ROMs (%d)" % _all_roms.size())
+	_rebuild_dir_filter_buttons()
+	_rebuild_letter_filter_buttons()
 	_populate_rom_list()
+
+
+static func _get_rom_dir_name(rom: Dictionary) -> String:
+	var source_path := str(rom.get("archive_path", "")) if bool(rom.get("is_archive", false)) else str(rom.get("path", ""))
+	var parent_dir := source_path.get_base_dir()
+	var leaf := parent_dir.get_file()
+	return leaf if not leaf.is_empty() else parent_dir
+
+
+static func _get_rom_initial_bucket(filename: String) -> String:
+	var first := filename.strip_edges().left(1).to_upper()
+	if first.length() == 1 and first >= "A" and first <= "Z":
+		return first
+	return "#"
+
+
+func _rebuild_rom_filter_index() -> void:
+	_available_dir_names.clear()
+	_dir_counts.clear()
+	_dir_letter_counts.clear()
+	_total_letter_counts.clear()
+
+	for rom in _all_roms:
+		var dir_name := _get_rom_dir_name(rom)
+		var initial := _get_rom_initial_bucket(str(rom["filename"]))
+		rom["dir_name"] = dir_name
+		rom["initial"] = initial
+
+		if not _dir_counts.has(dir_name):
+			_available_dir_names.append(dir_name)
+			_dir_counts[dir_name] = 0
+			_dir_letter_counts[dir_name] = {}
+		_dir_counts[dir_name] = int(_dir_counts[dir_name]) + 1
+
+		var per_dir: Dictionary = _dir_letter_counts[dir_name]
+		per_dir[initial] = int(per_dir.get(initial, 0)) + 1
+		_total_letter_counts[initial] = int(_total_letter_counts.get(initial, 0)) + 1
+
+	_available_dir_names.sort_custom(func(a: String, b: String) -> bool:
+		return a.naturalnocasecmp_to(b) < 0
+	)
+	if not _selected_dir_filter.is_empty() and not _available_dir_names.has(_selected_dir_filter):
+		_selected_dir_filter = ""
+
+
+func _apply_filter_chip_style(btn: Button, selected: bool) -> void:
+	var st := StyleBoxFlat.new()
+	st.set_corner_radius_all(5)
+	st.content_margin_left = 8
+	st.content_margin_right = 8
+	st.content_margin_top = 3
+	st.content_margin_bottom = 3
+	if selected:
+		st.bg_color = Color("#1e4666")
+		st.border_color = Color("#5ce1e6")
+		st.set_border_width_all(2)
+		btn.add_theme_color_override("font_color", Color("#ffffff"))
+	else:
+		st.bg_color = Color("#202536")
+		st.border_color = Color("#343c54")
+		st.set_border_width_all(1)
+		btn.add_theme_color_override("font_color", Color("#cbd5e8"))
+	var hov: StyleBoxFlat = st.duplicate()
+	hov.bg_color = Color("#295c85") if selected else Color("#2a3147")
+	hov.border_color = Color("#5ce1e6")
+	var dis: StyleBoxFlat = st.duplicate()
+	dis.bg_color = Color("#171a24")
+	dis.border_color = Color("#242938")
+	btn.add_theme_stylebox_override("normal", st)
+	btn.add_theme_stylebox_override("hover", hov)
+	btn.add_theme_stylebox_override("focus", hov)
+	btn.add_theme_stylebox_override("pressed", hov)
+	btn.add_theme_stylebox_override("disabled", dis)
+	btn.add_theme_color_override("font_disabled_color", Color(0.42, 0.46, 0.56, 0.6))
+
+
+func _rebuild_dir_filter_buttons() -> void:
+	if _dir_filter_box == null:
+		return
+	for child in _dir_filter_box.get_children():
+		_dir_filter_box.remove_child(child)
+		child.queue_free()
+
+	if _available_dir_names.is_empty():
+		var none_lbl := Label.new()
+		none_lbl.text = "(No ROM folders indexed yet)"
+		none_lbl.add_theme_font_size_override("font_size", 12)
+		none_lbl.modulate = Color(0.58, 0.64, 0.74)
+		_dir_filter_box.add_child(none_lbl)
+		return
+
+	for dir_name in _available_dir_names:
+		var btn := Button.new()
+		btn.name = "DirFilterBtn_" + ChallengeExporter.slugify(dir_name)
+		btn.text = dir_name
+		btn.tooltip_text = "%d ROM(s) in %s" % [int(_dir_counts.get(dir_name, 0)), dir_name]
+		btn.add_theme_font_size_override("font_size", 12)
+		_apply_filter_chip_style(btn, dir_name == _selected_dir_filter)
+		var captured_dir := dir_name
+		btn.pressed.connect(func() -> void: _on_dir_filter_clicked(captured_dir))
+		_dir_filter_box.add_child(btn)
+
+
+func _rebuild_letter_filter_buttons() -> void:
+	if _letter_filter_box == null:
+		return
+	for child in _letter_filter_box.get_children():
+		_letter_filter_box.remove_child(child)
+		child.queue_free()
+
+	var counts: Dictionary = _total_letter_counts
+	if not _selected_dir_filter.is_empty() and _dir_letter_counts.has(_selected_dir_filter):
+		counts = _dir_letter_counts[_selected_dir_filter]
+
+	for raw_letter in LETTER_BUCKETS:
+		var letter := str(raw_letter)
+		var cnt := int(counts.get(letter, 0))
+		var selected := (letter == _selected_letter_filter)
+		var btn := Button.new()
+		btn.name = "LetterFilterBtn_" + ("NUM" if letter == "#" else letter)
+		btn.text = letter
+		btn.custom_minimum_size = Vector2(28, 26)
+		btn.add_theme_font_size_override("font_size", 12)
+		btn.disabled = (cnt == 0 and not selected)
+		btn.tooltip_text = "%d ROM(s) starting with %s" % [cnt, letter]
+		_apply_filter_chip_style(btn, selected)
+		var captured_letter := letter
+		btn.pressed.connect(func() -> void: _on_letter_filter_clicked(captured_letter))
+		_letter_filter_box.add_child(btn)
+
+
+func _on_dir_filter_clicked(dir_name: String) -> void:
+	AppState.play_ui_sfx("move")
+	_selected_dir_filter = "" if _selected_dir_filter == dir_name else dir_name
+	_rom_page = 0
+	_rebuild_dir_filter_buttons()
+	_rebuild_letter_filter_buttons()
+	_populate_rom_list()
+
+
+func _on_letter_filter_clicked(letter: String) -> void:
+	AppState.play_ui_sfx("move")
+	_selected_letter_filter = "" if _selected_letter_filter == letter else letter
+	_rom_page = 0
+	_rebuild_letter_filter_buttons()
+	_populate_rom_list()
+
+
+func _set_rom_page(page_idx: int) -> void:
+	var clamped := clampi(page_idx, 0, maxi(0, _rom_total_pages - 1))
+	if clamped == _rom_page:
+		return
+	AppState.play_ui_sfx("move")
+	_rom_page = clamped
+	_populate_rom_list()
+	if _rom_scroll != null:
+		_rom_scroll.scroll_vertical = 0
+
+
+func _update_rom_pager(total_matching: int, total_pages: int) -> void:
+	_rom_total_pages = maxi(1, total_pages)
+	if _rom_pager_row == null:
+		return
+	if total_matching <= 0 or _rom_total_pages <= 1:
+		_rom_pager_row.visible = false
+		return
+	_rom_pager_row.visible = true
+	_rom_page_label.text = "Page %d of %d" % [_rom_page + 1, _rom_total_pages]
+	_rom_page_first_btn.disabled = (_rom_page <= 0)
+	_rom_page_prev_btn.disabled = (_rom_page <= 0)
+	_rom_page_next_btn.disabled = (_rom_page >= _rom_total_pages - 1)
+	_rom_page_last_btn.disabled = (_rom_page >= _rom_total_pages - 1)
 
 
 func _populate_rom_list() -> void:
 	for child in _rom_list_box.get_children():
+		_rom_list_box.remove_child(child)
 		child.queue_free()
 
+	if _all_roms.is_empty():
+		var empty_all := Label.new()
+		empty_all.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_all.text = "No ROMs indexed yet."
+		empty_all.modulate = Color(0.68, 0.72, 0.8)
+		_rom_list_box.add_child(empty_all)
+		_rom_count_label.text = "0 ROM(s)"
+		_update_rom_pager(0, 1)
+		return
+
+	if _selected_dir_filter.is_empty() or _selected_letter_filter.is_empty():
+		var prompt := Label.new()
+		prompt.name = "FilterPromptLabel"
+		prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		if _selected_dir_filter.is_empty() and _selected_letter_filter.is_empty():
+			prompt.text = "Select a folder and a starting letter above to view ROMs."
+		elif _selected_dir_filter.is_empty():
+			prompt.text = "Select a folder above to view ROMs starting with '%s'." % _selected_letter_filter
+		else:
+			prompt.text = "Select a starting letter above to view ROMs in '%s'." % _selected_dir_filter
+		prompt.modulate = Color(0.68, 0.74, 0.84)
+		_rom_list_box.add_child(prompt)
+		_rom_count_label.text = "0 shown · %d total ROM(s)" % _all_roms.size()
+		_update_rom_pager(0, 1)
+		return
+
 	var query := _rom_search_edit.text.strip_edges().to_lower()
-	var matched := 0
-	var shown := 0
-	var core_installed_cache: Dictionary = {}
+	var matching: Array[Dictionary] = []
 
 	for rom in _all_roms:
+		if str(rom.get("dir_name", "")) != _selected_dir_filter:
+			continue
+		if str(rom.get("initial", "")) != _selected_letter_filter:
+			continue
 		var fname := str(rom["filename"])
 		var sys := str(rom["system"])
 		var sha := str(rom["sha256"])
-		var full_path := str(rom["path"])
 		var archive_name := str(rom.get("archive_name", ""))
 		if not query.is_empty():
 			if not (fname.to_lower().contains(query) or sys.to_lower().contains(query) or sha.contains(query) or archive_name.to_lower().contains(query)):
 				continue
+		matching.append(rom)
 
-		matched += 1
-		if shown >= MAX_VISIBLE_ROM_CARDS:
-			continue
-		shown += 1
+	var matched := matching.size()
+	if matched == 0:
+		var empty := Label.new()
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty.text = "No matching ROMs found."
+		empty.modulate = Color(0.68, 0.72, 0.8)
+		_rom_list_box.add_child(empty)
+		_rom_count_label.text = "0 of %d ROM(s)" % _all_roms.size()
+		_update_rom_pager(0, 1)
+		return
+
+	@warning_ignore("integer_division")
+	var total_pages := maxi(1, (matched + ROMS_PER_PAGE - 1) / ROMS_PER_PAGE)
+	_rom_page = clampi(_rom_page, 0, total_pages - 1)
+	var start_idx := _rom_page * ROMS_PER_PAGE
+	var end_idx := mini(matched, start_idx + ROMS_PER_PAGE)
+	var core_installed_cache: Dictionary = {}
+
+	for i in range(start_idx, end_idx):
+		var rom := matching[i]
+		var fname := str(rom["filename"])
+		var sys := str(rom["system"])
+		var sha := str(rom["sha256"])
+		var full_path := str(rom["path"])
+
 		var card := _make_card_panel("#1b1f2e", "#323952")
 		_rom_list_box.add_child(card)
 
@@ -402,21 +739,11 @@ func _populate_rom_list() -> void:
 		play_btn.pressed.connect(func() -> void: _launch_rom_direct(core_id, full_path))
 		row.add_child(play_btn)
 
-	if matched > shown:
-		var more_lbl := Label.new()
-		more_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		more_lbl.text = "Showing first %d of %d matching ROMs — use Search above to narrow results." % [shown, matched]
-		more_lbl.modulate = Color(0.75, 0.80, 0.90)
-		_rom_list_box.add_child(more_lbl)
-
-	if shown == 0:
-		var empty := Label.new()
-		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		empty.text = "No matching ROMs found." if not _all_roms.is_empty() else "No ROMs indexed yet."
-		empty.modulate = Color(0.68, 0.72, 0.8)
-		_rom_list_box.add_child(empty)
-
-	_rom_count_label.text = "%d of %d ROM(s)" % [matched, _all_roms.size()]
+	if total_pages > 1:
+		_rom_count_label.text = "%d–%d of %d matching · %d total" % [start_idx + 1, end_idx, matched, _all_roms.size()]
+	else:
+		_rom_count_label.text = "%d of %d ROM(s)" % [matched, _all_roms.size()]
+	_update_rom_pager(matched, total_pages)
 
 
 func _refresh_cores_tab() -> void:
