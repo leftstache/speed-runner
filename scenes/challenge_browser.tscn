@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://cylqgnr6pnb4f"]
+
+[ext_resource type="Script" uid="uid://dkxo8q1dp7ms" path="res://scripts/ui/challenge_browser.gd" id="1_7qcyq"]
+
+[node name="ChallengeBrowser" type="Control" unique_id=1344493569]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1_7qcyq")

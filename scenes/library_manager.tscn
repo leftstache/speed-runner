@@ -1,0 +1,10 @@
+[gd_scene format=3 uid="uid://eaum183f80ux"]
+
+[ext_resource type="Script" uid="uid://qs5j5ldauwyt" path="res://scripts/ui/library_manager.gd" id="1_xje10"]
+
+[node name="LibraryManager" type="Control" unique_id=1144528349]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1_xje10")

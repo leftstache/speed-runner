@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="coin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eef5ff"/>
+      <stop offset="100%" stop-color="#b4c3d6"/>
+    </linearGradient>
+  </defs>
+  <polygon points="11.5,3 27,3 31,24 20.5,24" fill="#3b82f6"/>
+  <polygon points="37,3 52.5,3 43.5,24 33,24" fill="#235ec4"/>
+  <circle cx="32" cy="41.5" r="21.5" fill="rgba(0,0,0,0.34)"/>
+  <circle cx="32" cy="39" r="21.5" fill="#6f8299"/>
+  <circle cx="32" cy="39" r="18" fill="url(#coin)"/>
+  <path d="M 17.5,31 A 16.5,16.5 0 0 1 46.5,31" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" opacity="0.72"/>
+  <polygon points="32.00,28.80 35.00,36.07 42.84,36.68 36.85,41.78 38.70,49.42 32.00,45.30 25.30,49.42 27.15,41.78 21.16,36.68 29.00,36.07" fill="rgba(0,0,0,0.22)"/>
+  <polygon points="32.00,27.60 35.00,34.87 42.84,35.48 36.85,40.58 38.70,48.22 32.00,44.10 25.30,48.22 27.15,40.58 21.16,35.48 29.00,34.87" fill="#ffffff"/>
+</svg>

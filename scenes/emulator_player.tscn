@@ -1,0 +1,103 @@
+[gd_scene format=3 uid="uid://b2u81egleds85"]
+
+[ext_resource type="Script" uid="uid://b223e2deo6nxr" path="res://scripts/emulator/retro_player.gd" id="1_5vnd5"]
+
+[node name="EmulatorPlayer" type="Control" unique_id=829584089]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1_5vnd5")
+
+[node name="Background" type="ColorRect" parent="." unique_id=1523932782]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.0627451, 0.0627451, 0.078431375, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="." unique_id=659088250]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer" unique_id=1194196094]
+layout_mode = 2
+
+[node name="TopBar" type="HBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=1461880804]
+layout_mode = 2
+
+[node name="BackButton" type="Button" parent="MarginContainer/VBoxContainer/TopBar" unique_id=1449190577]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Back"
+
+[node name="TitleLabel" type="Label" parent="MarginContainer/VBoxContainer/TopBar" unique_id=957381448]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "SpeedRunner Emulator"
+
+[node name="ResetButton" type="Button" parent="MarginContainer/VBoxContainer/TopBar" unique_id=2048944595]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Reset"
+
+[node name="OpenRomButton" type="Button" parent="MarginContainer/VBoxContainer/TopBar" unique_id=913272012]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Open ROM..."
+
+[node name="MuteButton" type="Button" parent="MarginContainer/VBoxContainer/TopBar" unique_id=1592991968]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+text = "Mute"
+
+[node name="SaveStateButton" type="Button" parent="MarginContainer/VBoxContainer/TopBar" unique_id=936994471]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Save State"
+
+[node name="LoadStateButton" type="Button" parent="MarginContainer/VBoxContainer/TopBar" unique_id=1385966057]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Load State"
+
+[node name="ScreenRect" type="TextureRect" parent="MarginContainer/VBoxContainer" unique_id=12125736]
+unique_name_in_owner = true
+texture_filter = 1
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+expand_mode = 1
+stretch_mode = 5
+
+[node name="StatusBar" type="HBoxContainer" parent="MarginContainer/VBoxContainer" unique_id=462973087]
+layout_mode = 2
+
+[node name="StatusLabel" type="Label" parent="MarginContainer/VBoxContainer/StatusBar" unique_id=705304336]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Ready"
+
+[node name="ControlsHintLabel" type="Label" parent="MarginContainer/VBoxContainer/StatusBar" unique_id=1575053931]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Arrows/D-Pad | X: A | Z: B | Enter: Start | Shift: Select | Esc: Back"
+
+[node name="RomFileDialog" type="FileDialog" parent="." unique_id=899988374]
+unique_name_in_owner = true
+file_mode = 0
+access = 2
+filters = PackedStringArray("*.nes, *.sfc, *.smc, *.gb, *.gbc ; Retro ROMs", "*.nes ; NES ROMs", "*.sfc, *.smc ; SNES ROMs", "*.gb, *.gbc ; Game Boy ROMs")
+
+[node name="AudioPlayer" type="AudioStreamPlayer" parent="." unique_id=205417338]
+unique_name_in_owner = true
+
+[node name="StateFileDialog" type="FileDialog" parent="." unique_id=883600378]
+unique_name_in_owner = true
+access = 2
+filters = PackedStringArray("*.state ; Save States", "*.challenge ; Challenge Packages")

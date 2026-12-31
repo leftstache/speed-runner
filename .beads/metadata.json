@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "speed_runner",
+  "project_id": "5bd313eb-403d-43b7-be82-617d39eeb634"
+}

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="64" viewBox="0 0 164 64">
+  <defs>
+    <linearGradient id="pg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e5a74"/>
+      <stop offset="100%" stop-color="#2c3447"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="12" width="156" height="44" rx="22" ry="22" fill="rgba(0,0,0,0.35)"/>
+  <rect x="4" y="9" width="156" height="44" rx="22" ry="22" fill="#8898b8"/>
+  <rect x="7" y="12" width="150" height="38" rx="19" ry="19" fill="url(#pg)"/>
+  <line x1="28" y1="15.5" x2="136" y2="15.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity="0.28"/>
+  <path d="M 8.6,2.6 C 8.0,1.1 6.6,0.6 5.0,0.6 C 2.8,0.6 1.4,1.8 1.4,3.6 C 1.4,5.4 2.8,6.2 5.2,6.9 C 7.6,7.6 9.0,8.6 9.0,10.6 C 9.0,12.6 7.4,13.8 5.0,13.8 C 3.0,13.8 1.6,12.9 1.0,11.4" transform="translate(30.85,24.02) scale(1.320)" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 8.6,0.8 L 1.8,0.8 L 1.8,13.4 L 8.6,13.4 M 1.8,7.0 L 7.4,7.0" transform="translate(48.67,24.02) scale(1.320)" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 2.0,0.8 L 2.0,13.4 L 8.8,13.4" transform="translate(66.49,24.02) scale(1.320)" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 8.6,0.8 L 1.8,0.8 L 1.8,13.4 L 8.6,13.4 M 1.8,7.0 L 7.4,7.0" transform="translate(84.31,24.02) scale(1.320)" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 8.8,2.8 C 8.0,1.2 6.6,0.6 5.0,0.6 C 2.4,0.6 1.0,3.0 1.0,7.2 C 1.0,11.4 2.4,13.8 5.0,13.8 C 6.6,13.8 8.0,13.2 8.8,11.6" transform="translate(102.13,24.02) scale(1.320)" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 0.8,0.8 L 9.2,0.8 M 5.0,0.8 L 5.0,13.6" transform="translate(119.95,24.02) scale(1.320)" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 8.6,2.6 C 8.0,1.1 6.6,0.6 5.0,0.6 C 2.8,0.6 1.4,1.8 1.4,3.6 C 1.4,5.4 2.8,6.2 5.2,6.9 C 7.6,7.6 9.0,8.6 9.0,10.6 C 9.0,12.6 7.4,13.8 5.0,13.8 C 3.0,13.8 1.6,12.9 1.0,11.4" transform="translate(30.85,22.76) scale(1.320)" fill="none" stroke="#eef3ff" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 8.6,0.8 L 1.8,0.8 L 1.8,13.4 L 8.6,13.4 M 1.8,7.0 L 7.4,7.0" transform="translate(48.67,22.76) scale(1.320)" fill="none" stroke="#eef3ff" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 2.0,0.8 L 2.0,13.4 L 8.8,13.4" transform="translate(66.49,22.76) scale(1.320)" fill="none" stroke="#eef3ff" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 8.6,0.8 L 1.8,0.8 L 1.8,13.4 L 8.6,13.4 M 1.8,7.0 L 7.4,7.0" transform="translate(84.31,22.76) scale(1.320)" fill="none" stroke="#eef3ff" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 8.8,2.8 C 8.0,1.2 6.6,0.6 5.0,0.6 C 2.4,0.6 1.0,3.0 1.0,7.2 C 1.0,11.4 2.4,13.8 5.0,13.8 C 6.6,13.8 8.0,13.2 8.8,11.6" transform="translate(102.13,22.76) scale(1.320)" fill="none" stroke="#eef3ff" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 0.8,0.8 L 9.2,0.8 M 5.0,0.8 L 5.0,13.6" transform="translate(119.95,22.76) scale(1.320)" fill="none" stroke="#eef3ff" stroke-width="2.73" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

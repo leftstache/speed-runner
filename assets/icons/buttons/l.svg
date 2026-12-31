@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="64" viewBox="0 0 104 64">
+  <defs>
+    <linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5d6c8c"/>
+      <stop offset="100%" stop-color="#364056"/>
+    </linearGradient>
+  </defs>
+  <path d="M 34,8 L 92,8 Q 98,8 98,14 L 98,50 Q 98,56 92,56 L 12,56 Q 6,56 6,50 L 6,36 Q 6,8 34,8 Z" transform="translate(0,3)" fill="rgba(0,0,0,0.36)"/>
+  <path d="M 34,8 L 92,8 Q 98,8 98,14 L 98,50 Q 98,56 92,56 L 12,56 Q 6,56 6,50 L 6,36 Q 6,8 34,8 Z" fill="#8fa2c4"/>
+  <path d="M 35,12 L 90,12 Q 94,12 94,16 L 94,48 Q 94,52 90,52 L 14,52 Q 10,52 10,48 L 10,36 Q 10,12 35,12 Z" fill="url(#sg)"/>
+  <path d="M 34,15 L 88,15" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity="0.34"/>
+  <path d="M 2.0,0.8 L 2.0,13.4 L 8.8,13.4" transform="translate(44.75,21.73) scale(1.850)" fill="none" stroke="rgba(0,0,0,0.38)" stroke-width="2.59" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 2.0,0.8 L 2.0,13.4 L 8.8,13.4" transform="translate(44.75,20.05) scale(1.850)" fill="none" stroke="#f4f7ff" stroke-width="2.59" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

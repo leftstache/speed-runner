@@ -1,0 +1,24 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Native GDExtension dependencies & build artifacts
+native/libretro_gdext/godot-cpp/
+native/libretro_gdext/.venv/
+native/libretro_gdext/**/*.o
+native/libretro_gdext/**/*.os
+native/libretro_gdext/**/*.obj
+native/libretro_gdext/**/*.a
+native/libretro_gdext/**/.sconsign*
+addons/libretro/bin/
+addons/godot_ai/
+
+# Exported game builds
+build/

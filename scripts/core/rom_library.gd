@@ -1,0 +1,225 @@
+class_name RomLibrary
+extends RefCounted
+
+
+const CACHE_PATH := "user://rom_sha_cache.json"
+const HASH_CHUNK_SIZE := 65536
+const MAX_ROM_BYTES := 67108864 # 64 MB
+
+const ROM_EXTENSIONS := [
+	"nes", "fds", "unf",
+	"sfc", "smc",
+	"gb", "gbc", "gba",
+	"bin", "rom",
+]
+
+# path -> { "sha256": String, "size": int, "mtime": int }
+var _path_cache: Dictionary = {}
+# sha256 (lowercase) -> absolute file path
+var _sha_to_path: Dictionary = {}
+
+
+func load_cache() -> void:
+	_path_cache = {}
+	_sha_to_path = {}
+	if not FileAccess.file_exists(CACHE_PATH):
+		return
+	var text := FileAccess.get_file_as_string(CACHE_PATH)
+	var parsed: Variant = JSON.parse_string(text)
+	if parsed is Dictionary:
+		_path_cache = parsed
+		_rebuild_sha_index()
+
+
+func save_cache() -> Error:
+	var file := FileAccess.open(CACHE_PATH, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(_path_cache, "\t"))
+	file.close()
+	return OK
+
+
+func scan_directories(directories: PackedStringArray) -> Dictionary:
+	var seen_paths: Dictionary = {}
+	var hashed_now := 0
+	var cached_hits := 0
+	var scanned_dirs := 0
+
+	for dir_path in directories:
+		var clean := dir_path.strip_edges().simplify_path()
+		if clean.is_empty() or not DirAccess.dir_exists_absolute(clean):
+			continue
+		scanned_dirs += 1
+		var files := _collect_rom_files_recursive(clean)
+		for file_path in files:
+			seen_paths[file_path] = true
+			var mtime := FileAccess.get_modified_time(file_path)
+			var size := _get_file_size(file_path)
+			if size <= 0 or size > MAX_ROM_BYTES:
+				continue
+
+			var cached: Variant = _path_cache.get(file_path, null)
+			if cached is Dictionary \
+					and int(cached.get("size", -1)) == size \
+					and int(cached.get("mtime", -1)) == mtime \
+					and not str(cached.get("sha256", "")).is_empty():
+				cached_hits += 1
+				continue
+
+			var sha := compute_file_sha256(file_path)
+			if not sha.is_empty():
+				_path_cache[file_path] = {
+					"sha256": sha,
+					"size": size,
+					"mtime": mtime,
+				}
+				hashed_now += 1
+
+	# Prune entries no longer present in the configured ROM directories.
+	var stale_keys: Array[String] = []
+	for path_key in _path_cache.keys():
+		if not seen_paths.has(path_key):
+			stale_keys.append(str(path_key))
+	for stale in stale_keys:
+		_path_cache.erase(stale)
+
+	_rebuild_sha_index()
+	save_cache()
+
+	return {
+		"total_roms": _path_cache.size(),
+		"hashed_now": hashed_now,
+		"cached_hits": cached_hits,
+		"directories_scanned": scanned_dirs,
+	}
+
+
+func find_rom_by_sha256(sha256: String) -> String:
+	var key := sha256.strip_edges().to_lower()
+	if key.is_empty():
+		return ""
+	var found := str(_sha_to_path.get(key, ""))
+	if not found.is_empty() and FileAccess.file_exists(found):
+		return found
+	return ""
+
+
+func get_rom_count() -> int:
+	return _path_cache.size()
+
+
+func get_all_roms() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for path_key in _path_cache.keys():
+		var file_path := str(path_key)
+		if not FileAccess.file_exists(file_path):
+			continue
+		var entry: Variant = _path_cache[path_key]
+		if not (entry is Dictionary):
+			continue
+		var filename := file_path.get_file()
+		out.append({
+			"path": file_path,
+			"filename": filename,
+			"system": infer_system_label(filename),
+			"core": CoreResolver.infer_core_for_rom(file_path),
+			"size": int(entry.get("size", 0)),
+			"sha256": str(entry.get("sha256", "")).to_lower(),
+		})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var sa := str(a["system"])
+		var sb := str(b["system"])
+		if sa != sb:
+			return sa < sb
+		return str(a["filename"]).to_lower() < str(b["filename"]).to_lower()
+	)
+	return out
+
+
+static func infer_system_label(filename: String) -> String:
+	match filename.get_extension().to_lower():
+		"nes", "fds", "unf":
+			return "NES"
+		"sfc", "smc":
+			return "SNES"
+		"gb":
+			return "GB"
+		"gbc":
+			return "GBC"
+		"gba":
+			return "GBA"
+		_:
+			return "ROM"
+
+
+static func format_bytes(byte_count: int) -> String:
+	if byte_count < 1024:
+		return "%d B" % byte_count
+	if byte_count < 1048576:
+		return "%.1f KB" % (float(byte_count) / 1024.0)
+	return "%.2f MB" % (float(byte_count) / 1048576.0)
+
+
+func _rebuild_sha_index() -> void:
+	_sha_to_path.clear()
+	for path_key in _path_cache.keys():
+		var entry: Variant = _path_cache[path_key]
+		if entry is Dictionary:
+			var sha := str(entry.get("sha256", "")).to_lower()
+			if not sha.is_empty() and not _sha_to_path.has(sha):
+				_sha_to_path[sha] = str(path_key)
+
+
+func _collect_rom_files_recursive(root_dir: String) -> PackedStringArray:
+	var found: PackedStringArray = []
+	var queue: Array[String] = [root_dir]
+	while not queue.is_empty():
+		var current: String = queue.pop_back()
+		var dir := DirAccess.open(current)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		while true:
+			var entry := dir.get_next()
+			if entry.is_empty():
+				break
+			if entry.begins_with("."):
+				continue
+			var full_path := current.path_join(entry)
+			if dir.current_is_dir():
+				queue.append(full_path)
+			elif _is_rom_filename(entry):
+				found.append(full_path)
+		dir.list_dir_end()
+	return found
+
+
+static func _is_rom_filename(filename: String) -> bool:
+	var ext := filename.get_extension().to_lower()
+	return ROM_EXTENSIONS.has(ext)
+
+
+static func _get_file_size(file_path: String) -> int:
+	var f := FileAccess.open(file_path, FileAccess.READ)
+	if f == null:
+		return -1
+	var length := f.get_length()
+	f.close()
+	return length
+
+
+static func compute_file_sha256(file_path: String) -> String:
+	var f := FileAccess.open(file_path, FileAccess.READ)
+	if f == null:
+		return ""
+	var ctx := HashingContext.new()
+	if ctx.start(HashingContext.HASH_SHA256) != OK:
+		f.close()
+		return ""
+	while not f.eof_reached():
+		var chunk := f.get_buffer(HASH_CHUNK_SIZE)
+		if not chunk.is_empty():
+			ctx.update(chunk)
+	f.close()
+	return ctx.finish().hex_encode().to_lower()

@@ -1,0 +1,2626 @@
+extends Control
+
+
+class RewindIconOverlay extends Control:
+	var _phase: float = 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	func _process(delta: float) -> void:
+		if not visible:
+			return
+		_phase += delta * 6.5
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var pulse := 1.0 + 0.05 * sin(_phase)
+		var r := minf(size.x, size.y) * 0.17 * pulse
+
+		# Dark frosted circle backdrop for crisp legibility over any game background
+		draw_circle(c, r * 1.18, Color(0.04, 0.07, 0.13, 0.68))
+		draw_arc(c, r * 1.16, 0.0, TAU, 56, Color(0.45, 0.94, 0.87, 0.85), 4.0, true)
+
+		# Two bold left-pointing rewind triangles (<<)
+		var accent := Color("#72efdd")
+		var tri_w := r * 0.66
+		var tri_h := r * 0.56
+		var left_tip := c + Vector2(-r * 0.72, 0.0)
+		var tri1 := PackedVector2Array([
+			left_tip,
+			left_tip + Vector2(tri_w, -tri_h),
+			left_tip + Vector2(tri_w, tri_h),
+		])
+		var right_tip := c + Vector2(-r * 0.06, 0.0)
+		var tri2 := PackedVector2Array([
+			right_tip,
+			right_tip + Vector2(tri_w, -tri_h),
+			right_tip + Vector2(tri_w, tri_h),
+		])
+		draw_colored_polygon(tri1, accent)
+		draw_colored_polygon(tri2, accent)
+
+
+const DEFAULT_CORE := "fceumm"
+const DEFAULT_NES_ROM_REL := "roms/nes/Super Mario Bros. (World).nes"
+const REWIND_SHADER_PATH := "res://shaders/rewind_vhs.gdshader"
+const COUNTDOWN_STEP_SECONDS := 0.75
+const GO_FADE_SECONDS := 0.45
+const RESULT_INPUT_GRACE_MSEC := 350
+const HOLD_RESET_SECONDS := 1.5
+
+const NES_CORES := ["fceumm", "nestopia", "mesen", "quicknes"]
+const SNES_CORES := ["snes9x", "bsnes", "mesen-s"]
+const GB_CORES := ["gambatte", "sameboy", "tgbdual"]
+
+const STANDARD_ACTION_TO_BUTTON := {
+	"pad_b": LibretroHost.BUTTON_B,
+	"pad_y": LibretroHost.BUTTON_Y,
+	"pad_select": LibretroHost.BUTTON_SELECT,
+	"pad_start": LibretroHost.BUTTON_START,
+	"pad_up": LibretroHost.BUTTON_UP,
+	"pad_down": LibretroHost.BUTTON_DOWN,
+	"pad_left": LibretroHost.BUTTON_LEFT,
+	"pad_right": LibretroHost.BUTTON_RIGHT,
+	"pad_a": LibretroHost.BUTTON_A,
+	"pad_x": LibretroHost.BUTTON_X,
+	"pad_l": LibretroHost.BUTTON_L,
+	"pad_r": LibretroHost.BUTTON_R,
+}
+
+# For SNES, map modern Xbox-style face buttons by physical diamond position:
+# South (A) -> SNES B, East (B) -> SNES A, West (X) -> SNES Y, North (Y) -> SNES X.
+const SNES_ACTION_TO_BUTTON := {
+	"pad_a": LibretroHost.BUTTON_B,
+	"pad_b": LibretroHost.BUTTON_A,
+	"pad_x": LibretroHost.BUTTON_Y,
+	"pad_y": LibretroHost.BUTTON_X,
+	"pad_select": LibretroHost.BUTTON_SELECT,
+	"pad_start": LibretroHost.BUTTON_START,
+	"pad_up": LibretroHost.BUTTON_UP,
+	"pad_down": LibretroHost.BUTTON_DOWN,
+	"pad_left": LibretroHost.BUTTON_LEFT,
+	"pad_right": LibretroHost.BUTTON_RIGHT,
+	"pad_l": LibretroHost.BUTTON_L,
+	"pad_r": LibretroHost.BUTTON_R,
+}
+
+# For NES, both A and B face buttons map to NES A (jump), and X and Y map to NES B (run/fire).
+const NES_ACTION_TO_BUTTON := {
+	"pad_a": LibretroHost.BUTTON_A,
+	"pad_b": LibretroHost.BUTTON_A,
+	"pad_x": LibretroHost.BUTTON_B,
+	"pad_y": LibretroHost.BUTTON_B,
+	"pad_select": LibretroHost.BUTTON_SELECT,
+	"pad_start": LibretroHost.BUTTON_START,
+	"pad_up": LibretroHost.BUTTON_UP,
+	"pad_down": LibretroHost.BUTTON_DOWN,
+	"pad_left": LibretroHost.BUTTON_LEFT,
+	"pad_right": LibretroHost.BUTTON_RIGHT,
+}
+
+@onready var main_content: MarginContainer = $MarginContainer
+@onready var audio_player: AudioStreamPlayer = %AudioPlayer
+@onready var screen_rect: TextureRect = %ScreenRect
+@onready var title_label: Label = %TitleLabel
+@onready var status_label: Label = %StatusLabel
+@onready var controls_hint_label: Label = %ControlsHintLabel
+@onready var back_button: Button = %BackButton
+@onready var reset_button: Button = %ResetButton
+@onready var open_rom_button: Button = %OpenRomButton
+@onready var mute_button: Button = %MuteButton
+@onready var save_state_button: Button = %SaveStateButton
+@onready var load_state_button: Button = %LoadStateButton
+@onready var rom_dialog: FileDialog = %RomFileDialog
+@onready var state_dialog: FileDialog = %StateFileDialog
+
+var host: LibretroHost
+var _active_challenge: ChallengeData = null
+var _rule_engine: RuleEngine = null
+var _current_core_name: String = DEFAULT_CORE
+var _current_rom_path: String = ""
+var _active_input_map: Dictionary = NES_ACTION_TO_BUTTON
+var _frame_count: int = 0
+var _quick_state: PackedByteArray = PackedByteArray()
+var _state_dialog_saving: bool = false
+var _status_notice: String = ""
+var _status_notice_until_msec: int = 0
+
+var _countdown_token: int = 0
+var _in_countdown: bool = false
+var _rewinding: bool = false
+var _rewind_token: int = 0
+var _run_active: bool = false
+var _run_elapsed_sec: float = 0.0
+var _result_showing: bool = false
+var _result_is_win: bool = false
+var _result_input_ready_msec: int = 0
+var _pause_showing: bool = false
+var _pause_input_ready_msec: int = 0
+var _suppress_overlay_focus_sfx: bool = false
+var _score_reset_hold_sec: float = 0.0
+var _score_reset_consumed: bool = false
+
+var _timer_label: Label
+var _timer_caption_label: Label
+var _live_medal_badge: MedalBadge = null
+var _challenge_play_split: HBoxContainer = null
+var _challenge_game_holder: Control = null
+var _challenge_sidebar: PanelContainer = null
+var _sidebar_name_label: Label = null
+var _sidebar_desc_label: Label = null
+var _sidebar_medals_row: HBoxContainer = null
+var _sidebar_best_label: Label = null
+var _sidebar_top_scores_box: VBoxContainer = null
+var _cached_best_time_ms: int = -1
+var _countdown_overlay: Control
+var _countdown_dim: ColorRect
+var _countdown_label: Label
+const SFX_COUNTDOWN_BEEP_PATH := "res://assets/sfx/countdown_beep.wav"
+const SFX_COUNTDOWN_GO_PATH := "res://assets/sfx/countdown_go.wav"
+const SFX_WIN_FANFARE_PATH := "res://assets/sfx/win_fanfare.wav"
+const SFX_LOSE_TONE_PATH := "res://assets/sfx/lose_tone.wav"
+
+var _beep_player: AudioStreamPlayer
+var _beep_low_wav: AudioStream
+var _beep_high_wav: AudioStream
+var _win_fanfare_wav: AudioStream
+var _lose_tone_wav: AudioStream
+
+var _rewind_overlay: RewindIconOverlay = null
+var _cheer_overlay: CheerOverlay = null
+var _rewind_material: ShaderMaterial = null
+
+var _result_backdrop: ColorRect
+var _result_panel: PanelContainer
+var _result_title: Label
+var _result_medal_row: HBoxContainer
+var _result_medal_badge: MedalBadge
+var _result_medal_label: Label
+var _result_message: Label
+var _result_leaderboard_heading: Label
+var _result_leaderboard_box: VBoxContainer
+var _result_reset_hint: HBoxContainer
+var _result_reset_hint_mode: int = 0
+var _result_reset_bar: ProgressBar
+var _result_retry_btn: Button
+var _result_back_btn: Button
+
+var _pause_backdrop: ColorRect
+var _pause_panel: PanelContainer
+var _pause_subtitle: Label
+var _pause_resume_btn: Button
+var _pause_retry_btn: Button
+var _pause_quit_btn: Button
+
+var _creator_panel: CreatorPanel = null
+var _studio_toggle_btn: Button = null
+
+var _state_picker_backdrop: ColorRect = null
+var _state_picker_title: Label = null
+var _state_picker_list: VBoxContainer = null
+var _state_picker_fresh_btn: Button = null
+var _state_picker_on_load: bool = false
+
+var _export_choice_backdrop: ColorRect = null
+var _export_choice_save_btn: Button = null
+var _export_choice_share_btn: Button = null
+
+const STUDIO_SPEED_PRESETS: Array[float] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0]
+const STUDIO_REWIND_MAX_SECONDS := 15.0
+const STUDIO_REWIND_INTERVAL_FRAMES := 3
+const STUDIO_REWIND_STEP_SEC := 0.032
+var _studio_paused: bool = false
+var _studio_speed_scale: float = 1.0
+var _studio_hold_rewinding: bool = false
+var _studio_hold_rewinding_mouse: bool = false
+var _studio_hold_rewinding_key: bool = false
+var _studio_rewind_accum: float = 0.0
+var _studio_was_paused_before_rewind: bool = false
+
+
+func _ready() -> void:
+	# Run input polling before LibretroHost._process steps the core.
+	process_priority = -1
+
+	host = LibretroHost.new()
+	host.name = "LibretroHost"
+	add_child(host)
+
+	screen_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	screen_rect.texture = host.get_texture()
+	screen_rect.gui_input.connect(_on_screen_rect_gui_input)
+
+	back_button.focus_mode = Control.FOCUS_NONE
+	reset_button.focus_mode = Control.FOCUS_NONE
+	open_rom_button.focus_mode = Control.FOCUS_NONE
+	mute_button.focus_mode = Control.FOCUS_NONE
+	save_state_button.focus_mode = Control.FOCUS_NONE
+	load_state_button.focus_mode = Control.FOCUS_NONE
+
+	back_button.pressed.connect(_on_back_pressed)
+	reset_button.pressed.connect(_on_reset_pressed)
+	open_rom_button.pressed.connect(_on_open_rom_pressed)
+	mute_button.toggled.connect(_on_mute_toggled)
+	save_state_button.pressed.connect(_on_save_state_pressed)
+	load_state_button.pressed.connect(_on_load_state_pressed)
+	rom_dialog.file_selected.connect(_on_rom_file_selected)
+	rom_dialog.canceled.connect(_on_dialog_canceled)
+	state_dialog.file_selected.connect(_on_state_file_selected)
+	state_dialog.canceled.connect(_on_dialog_canceled)
+	host.frame_completed.connect(_on_frame_completed)
+	if host.has_signal("av_info_changed"):
+		host.connect("av_info_changed", _on_av_info_changed)
+
+	_build_challenge_hud()
+	_build_countdown_audio()
+	_build_result_overlay()
+	_build_pause_overlay()
+	_build_studio_state_picker()
+	_build_studio_export_modal()
+	_build_rewind_shader()
+
+	if AppState.active_challenge != null and not AppState.active_rom_path.is_empty():
+		_active_challenge = AppState.active_challenge
+		_rule_engine = RuleEngine.new(_active_challenge)
+		if _rule_engine.has_errors():
+			push_warning("SpeedRunner | Rule compile errors: %s" % "; ".join(_rule_engine.compile_errors))
+		_set_creator_tools_visible(false)
+		_setup_challenge_play_layout()
+		_update_timer_label()
+		if start_rom(_active_challenge.core, AppState.active_rom_path, PackedByteArray()):
+			_update_challenge_game_layout()
+			_begin_challenge_countdown()
+	elif AppState.create_mode:
+		_set_creator_tools_visible(true)
+		_attach_creator_panel()
+		title_label.text = "Create — Load a ROM to build a challenge"
+		status_label.text = "Choose a ROM, play to your start point, then capture state, art, and rules."
+		call_deferred("_on_open_rom_pressed")
+	elif not AppState.active_rom_path.is_empty():
+		_set_creator_tools_visible(true)
+		var rom_path := AppState.active_rom_path
+		start_rom(CoreResolver.infer_core_for_rom(rom_path), rom_path)
+	else:
+		_set_creator_tools_visible(true)
+		var default_rom := _find_default_rom()
+		if not default_rom.is_empty():
+			start_rom(DEFAULT_CORE, default_rom)
+		else:
+			status_label.text = "No default ROM found. Click 'Open ROM...' to load a ROM."
+
+
+func _process(delta: float) -> void:
+	if _pause_showing:
+		return
+	if _result_showing:
+		_update_score_reset_hold(delta)
+		return
+	if _rewinding:
+		if _active_challenge != null and _run_active:
+			_run_elapsed_sec += delta
+			_update_timer_label()
+			if _active_challenge.has_time_limit() and _run_elapsed_sec >= _active_challenge.time_limit_seconds:
+				_cancel_rewind()
+				_handle_challenge_lose("Time's up!")
+		return
+	if _studio_hold_rewinding:
+		if _studio_hold_rewinding_key and not Input.is_key_pressed(KEY_BACKSPACE):
+			_set_studio_hold_rewind_key(false)
+			return
+		_process_studio_hold_rewind(delta)
+		return
+	if not host.is_running() or host.is_paused() or _in_countdown:
+		return
+
+	if _active_challenge != null and _run_active:
+		var freeze_timer := (_rule_engine != null and _rule_engine.is_pending() and _rule_engine.get_pending_status() != RuleEngine.STATUS_REWIND)
+		if not freeze_timer:
+			_run_elapsed_sec += delta
+			_update_timer_label()
+			if _active_challenge.has_time_limit() and _run_elapsed_sec >= _active_challenge.time_limit_seconds:
+				_handle_challenge_lose("Time's up!")
+				return
+
+	if _creator_panel != null and _creator_panel.is_text_input_focused():
+		host.clear_inputs()
+		return
+
+	var mask := 0
+	for action_name in _active_input_map:
+		if Input.is_action_pressed(action_name):
+			mask |= (1 << int(_active_input_map[action_name]))
+	host.set_input_mask(0, mask)
+
+
+const GAMEPLAY_BLOCKED_UI_ACTIONS := [
+	"ui_up",
+	"ui_down",
+	"ui_left",
+	"ui_right",
+	"ui_accept",
+	"ui_select",
+	"ui_focus_next",
+	"ui_focus_prev",
+	"ui_page_up",
+	"ui_page_down",
+	"ui_home",
+	"ui_end",
+]
+
+
+func _on_screen_rect_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		_release_gui_focus()
+
+
+func _release_gui_focus() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var owner := vp.gui_get_focus_owner()
+	if owner != null:
+		owner.release_focus()
+
+
+func _input(event: InputEvent) -> void:
+	if _studio_hold_rewinding_key and event is InputEventKey and not event.pressed and event.keycode == KEY_BACKSPACE:
+		_set_studio_hold_rewind_key(false)
+	if _pause_showing:
+		if Time.get_ticks_msec() >= _pause_input_ready_msec:
+			if _is_home_button_event(event) or event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
+				get_viewport().set_input_as_handled()
+				_on_pause_resume_pressed()
+		return
+	if _state_picker_backdrop != null and _state_picker_backdrop.visible:
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
+			get_viewport().set_input_as_handled()
+			_close_studio_state_picker(true)
+		return
+	if _export_choice_backdrop != null and _export_choice_backdrop.visible:
+		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
+			get_viewport().set_input_as_handled()
+			_close_studio_export_modal()
+		return
+	if _result_showing or rom_dialog.visible or state_dialog.visible:
+		return
+	if event is InputEventMouseButton or event is InputEventMouseMotion:
+		return
+
+	var text_focused := _creator_panel != null and _creator_panel.is_text_input_focused()
+	if text_focused:
+		if event.is_action_pressed("ui_cancel"):
+			_release_gui_focus()
+			get_viewport().set_input_as_handled()
+			return
+		# Picking up the gamepad while a text box has focus returns control to the game
+		# instead of letting D-Pad/A navigate or edit studio UI fields.
+		if event is InputEventJoypadButton and event.pressed:
+			_release_gui_focus()
+			get_viewport().set_input_as_handled()
+		elif event is InputEventJoypadMotion and absf(event.axis_value) > 0.5:
+			_release_gui_focus()
+			get_viewport().set_input_as_handled()
+		return
+
+	# While playing the emulator (with no text field or modal dialog focused),
+	# prevent keyboard arrows / gamepad D-Pad / A from moving GUI focus or switching tabs.
+	for ui_action in GAMEPLAY_BLOCKED_UI_ACTIONS:
+		if event.is_action(ui_action):
+			get_viewport().set_input_as_handled()
+			return
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _creator_panel != null and _creator_panel.is_text_input_focused():
+		if event.is_action_pressed("ui_cancel"):
+			var owner := get_viewport().gui_get_focus_owner()
+			if owner != null:
+				owner.release_focus()
+			get_viewport().set_input_as_handled()
+		return
+
+	if _result_showing:
+		if Time.get_ticks_msec() < _result_input_ready_msec:
+			return
+		if event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			_on_back_pressed()
+			return
+		return
+
+	if _active_challenge != null and not _result_showing and not _pause_showing:
+		if _is_home_button_event(event) or event.is_action_pressed("ui_cancel"):
+			get_viewport().set_input_as_handled()
+			if not _in_countdown and host.is_running():
+				_open_pause_overlay()
+			return
+
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_on_back_pressed()
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F5:
+			quick_save_state()
+		elif event.keycode == KEY_F9:
+			quick_load_state()
+	if _creator_panel != null and _active_challenge == null and not rom_dialog.visible and not state_dialog.visible:
+		if event is InputEventKey:
+			if event.keycode == KEY_BACKSPACE:
+				if event.pressed and not event.echo:
+					_set_studio_hold_rewind_key(true)
+					get_viewport().set_input_as_handled()
+				elif not event.pressed:
+					_set_studio_hold_rewind_key(false)
+					get_viewport().set_input_as_handled()
+				return
+			if event.pressed:
+				if event.keycode == KEY_PERIOD:
+					step_studio_frame()
+					get_viewport().set_input_as_handled()
+					return
+				if not event.echo:
+					if event.keycode == KEY_P:
+						toggle_studio_pause()
+						get_viewport().set_input_as_handled()
+						return
+					elif event.keycode == KEY_BRACKETLEFT:
+						step_studio_speed(-1)
+						get_viewport().set_input_as_handled()
+						return
+					elif event.keycode == KEY_BRACKETRIGHT:
+						step_studio_speed(1)
+						get_viewport().set_input_as_handled()
+						return
+
+
+func start_rom(core_name: String, rom_path: String, initial_state: PackedByteArray = PackedByteArray()) -> bool:
+	_current_core_name = core_name
+	_current_rom_path = rom_path
+	_frame_count = 0
+	_quick_state = PackedByteArray()
+	_select_input_map_for_core(core_name)
+
+	var core_path := CoreResolver.resolve_core_path(core_name)
+	if core_path.is_empty():
+		status_label.text = "Core '%s' not found in %s" % [core_name, CoreResolver.get_cores_dir()]
+		push_error(status_label.text)
+		return false
+
+	host.set_directories(CoreResolver.get_system_dir(), CoreResolver.get_save_dir())
+
+	var core_err := host.load_core(core_path)
+	if core_err != OK:
+		status_label.text = "Failed to load core: %s" % host.get_last_error()
+		push_error(status_label.text)
+		return false
+
+	var rom_err := host.load_rom(rom_path)
+	if rom_err != OK:
+		status_label.text = "Failed to load ROM: %s" % host.get_last_error()
+		push_error(status_label.text)
+		return false
+
+	screen_rect.texture = host.get_texture()
+	_setup_audio()
+	AppState.fade_out_menu_bgm()
+	_stop_studio_hold_rewind()
+	if _active_challenge == null:
+		_studio_paused = false
+		host.set_speed_scale(_studio_speed_scale)
+		host.set_paused(false)
+		host.set_rewind_enabled(true, STUDIO_REWIND_MAX_SECONDS, STUDIO_REWIND_INTERVAL_FRAMES)
+	else:
+		_studio_paused = false
+		host.set_speed_scale(1.0)
+	if _creator_panel != null:
+		_creator_panel.set_loaded_rom(core_name, rom_path)
+	if not initial_state.is_empty():
+		load_state_bytes(initial_state)
+	elif _active_challenge == null and host.is_rewind_enabled():
+		host.step_frame()
+		host.clear_audio_buffer()
+		host.clear_rewind_buffer()
+		host.push_rewind_snapshot()
+	_sync_studio_playback_ui()
+	var display_title := _active_challenge.name if _active_challenge != null else rom_path.get_file()
+	title_label.text = "%s  [%s %s]" % [
+		display_title,
+		host.get_core_name(),
+		host.get_core_version(),
+	]
+	status_label.text = "Running %.2f FPS | %.0f Hz | RAM: %d B" % [
+		host.get_fps(),
+		host.get_sample_rate(),
+		host.get_ram_size(),
+	]
+	print("SpeedRunner | Loaded ROM '%s' with %s %s (%.2f FPS, %.0f Hz, RAM %d B)" % [
+		rom_path.get_file(),
+		host.get_core_name(),
+		host.get_core_version(),
+		host.get_fps(),
+		host.get_sample_rate(),
+		host.get_ram_size(),
+	])
+	return true
+
+
+func _setup_audio() -> void:
+	var rate := host.get_sample_rate()
+	if rate <= 1.0:
+		rate = 44100.0
+
+	var generator := AudioStreamGenerator.new()
+	generator.mix_rate = rate
+	generator.buffer_length = 0.08
+	audio_player.stream = generator
+	audio_player.stream_paused = false
+	audio_player.play()
+
+	var playback := audio_player.get_stream_playback() as AudioStreamGeneratorPlayback
+	if playback != null:
+		# Pre-fill ~25ms of silence to prevent an initial underrun click on startup.
+		var prefill_frames := mini(int(rate * 0.025), playback.get_frames_available())
+		if prefill_frames > 0:
+			var silence := PackedVector2Array()
+			silence.resize(prefill_frames)
+			playback.push_buffer(silence)
+	host.set_audio_playback(playback)
+	host.set_audio_muted(mute_button.button_pressed)
+
+
+func _on_av_info_changed() -> void:
+	if host.is_running():
+		_setup_audio()
+
+
+func _on_mute_toggled(toggled_on: bool) -> void:
+	host.set_audio_muted(toggled_on)
+	audio_player.stream_paused = toggled_on or (host.is_paused() and not _rewinding) or _in_countdown or _result_showing or _pause_showing
+	mute_button.text = "Unmute" if toggled_on else "Mute"
+
+
+func _on_dialog_canceled() -> void:
+	var picker_open := _state_picker_backdrop != null and _state_picker_backdrop.visible
+	if not _in_countdown and not _result_showing and not _rewinding and not _pause_showing and not picker_open:
+		host.set_paused(_studio_paused)
+		audio_player.stream_paused = mute_button.button_pressed or _studio_paused
+
+
+func _build_challenge_hud() -> void:
+	var top_bar := reset_button.get_parent()
+	_timer_label = Label.new()
+	_timer_label.name = "TimerLabel"
+	_timer_label.text = "0.000s"
+	_timer_label.visible = false
+	_timer_label.add_theme_font_size_override("font_size", 18)
+	_timer_label.add_theme_color_override("font_color", Color("#ffd166"))
+	top_bar.add_child(_timer_label)
+	top_bar.move_child(_timer_label, reset_button.get_index())
+
+	_countdown_overlay = Control.new()
+	_countdown_overlay.name = "CountdownOverlay"
+	_countdown_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_countdown_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_countdown_overlay.visible = false
+	screen_rect.add_child(_countdown_overlay)
+
+	_countdown_dim = ColorRect.new()
+	_countdown_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_countdown_dim.color = Color(0.0, 0.0, 0.0, 0.38)
+	_countdown_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_countdown_overlay.add_child(_countdown_dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_countdown_overlay.add_child(center)
+
+	_countdown_label = Label.new()
+	_countdown_label.name = "CountdownLabel"
+	_countdown_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_countdown_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_countdown_label.add_theme_font_size_override("font_size", 96)
+	_countdown_label.add_theme_constant_override("outline_size", 12)
+	_countdown_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_countdown_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(_countdown_label)
+
+	_rewind_overlay = RewindIconOverlay.new()
+	_rewind_overlay.name = "RewindIconOverlay"
+	_rewind_overlay.visible = false
+	screen_rect.add_child(_rewind_overlay)
+
+	_cheer_overlay = CheerOverlay.new()
+	_cheer_overlay.name = "CheerOverlay"
+	screen_rect.add_child(_cheer_overlay)
+
+
+func _setup_challenge_play_layout() -> void:
+	# Remove TopBar (Back, Title, etc.) and StatusBar (instructions/status) in Play Challenge mode.
+	var top_bar := reset_button.get_parent() as Control
+	if top_bar != null:
+		top_bar.visible = false
+	var status_bar := status_label.get_parent() as Control
+	if status_bar != null:
+		status_bar.visible = false
+
+	var vbox := screen_rect.get_parent()
+	var screen_idx := screen_rect.get_index()
+	_challenge_play_split = HBoxContainer.new()
+	_challenge_play_split.name = "ChallengePlaySplit"
+	_challenge_play_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_challenge_play_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_challenge_play_split.add_theme_constant_override("separation", 0)
+	vbox.add_child(_challenge_play_split)
+	vbox.move_child(_challenge_play_split, screen_idx)
+
+	_challenge_game_holder = Control.new()
+	_challenge_game_holder.name = "GameViewportHolder"
+	_challenge_game_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_challenge_game_holder.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_challenge_game_holder.clip_contents = true
+	_challenge_play_split.add_child(_challenge_game_holder)
+
+	screen_rect.reparent(_challenge_game_holder)
+	screen_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen_rect.offset_left = 0
+	screen_rect.offset_top = 0
+	screen_rect.offset_right = 0
+	screen_rect.offset_bottom = 0
+	screen_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+
+	# Right-hand Challenge HUD sidebar
+	_challenge_sidebar = PanelContainer.new()
+	_challenge_sidebar.name = "ChallengeSidebar"
+	_challenge_sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_challenge_sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_challenge_sidebar.clip_contents = true
+	var sb_style := StyleBoxFlat.new()
+	sb_style.bg_color = Color("#121521")
+	sb_style.border_color = Color("#262e45")
+	sb_style.border_width_left = 2
+	sb_style.set_content_margin_all(20)
+	_challenge_sidebar.add_theme_stylebox_override("panel", sb_style)
+	_challenge_play_split.add_child(_challenge_sidebar)
+
+	var sb_vbox := VBoxContainer.new()
+	sb_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sb_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sb_vbox.add_theme_constant_override("separation", 16)
+	_challenge_sidebar.add_child(sb_vbox)
+
+	# Challenge icon + name
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 10)
+	sb_vbox.add_child(title_row)
+
+	if _active_challenge != null and _active_challenge.icon_texture != null:
+		var icon_rect := TextureRect.new()
+		icon_rect.custom_minimum_size = Vector2(44, 44)
+		icon_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon_rect.texture = _active_challenge.icon_texture
+		title_row.add_child(icon_rect)
+
+	_sidebar_name_label = Label.new()
+	_sidebar_name_label.name = "SidebarChallengeName"
+	_sidebar_name_label.text = _active_challenge.name if _active_challenge != null else ""
+	_sidebar_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sidebar_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sidebar_name_label.add_theme_font_size_override("font_size", 20)
+	_sidebar_name_label.add_theme_color_override("font_color", Color("#f2f5ff"))
+	title_row.add_child(_sidebar_name_label)
+
+	# Prominent timer card
+	var timer_card := PanelContainer.new()
+	timer_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var tc_style := StyleBoxFlat.new()
+	tc_style.bg_color = Color("#0b0d16")
+	tc_style.border_color = Color("#2c3550")
+	tc_style.set_border_width_all(2)
+	tc_style.set_corner_radius_all(10)
+	tc_style.set_content_margin_all(14)
+	timer_card.add_theme_stylebox_override("panel", tc_style)
+	sb_vbox.add_child(timer_card)
+
+	var timer_vbox := VBoxContainer.new()
+	timer_vbox.add_theme_constant_override("separation", 4)
+	timer_card.add_child(timer_vbox)
+
+	_timer_caption_label = Label.new()
+	_timer_caption_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_timer_caption_label.text = "TIME REMAINING" if (_active_challenge != null and _active_challenge.has_time_limit()) else "TIME"
+	_timer_caption_label.add_theme_font_size_override("font_size", 11)
+	_timer_caption_label.modulate = Color(0.58, 0.66, 0.80)
+	timer_vbox.add_child(_timer_caption_label)
+
+	# Reparent _timer_label into the prominent sidebar card alongside the live qualifying medal icon
+	var timer_row := HBoxContainer.new()
+	timer_row.name = "TimerRow"
+	timer_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	timer_row.add_theme_constant_override("separation", 10)
+	timer_vbox.add_child(timer_row)
+
+	_live_medal_badge = MedalBadge.new("", 38.0)
+	_live_medal_badge.name = "LiveMedalBadge"
+	timer_row.add_child(_live_medal_badge)
+
+	_timer_label.reparent(timer_row)
+	_timer_label.visible = true
+	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_timer_label.add_theme_font_size_override("font_size", 40)
+	_timer_label.add_theme_color_override("font_color", Color("#ffd166"))
+
+	_sidebar_best_label = Label.new()
+	_sidebar_best_label.name = "SidebarBestLabel"
+	_sidebar_best_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sidebar_best_label.add_theme_font_size_override("font_size", 13)
+	_sidebar_best_label.add_theme_color_override("font_color", Color("#4ce07a"))
+	timer_vbox.add_child(_sidebar_best_label)
+	_refresh_sidebar_best_time()
+
+	_sidebar_medals_row = HBoxContainer.new()
+	_sidebar_medals_row.name = "SidebarMedalTargets"
+	_sidebar_medals_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_sidebar_medals_row.add_theme_constant_override("separation", 10)
+	sb_vbox.add_child(_sidebar_medals_row)
+
+	sb_vbox.add_child(HSeparator.new())
+
+	# Scrollable description
+	var desc_scroll := ScrollContainer.new()
+	desc_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	desc_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	desc_scroll.size_flags_stretch_ratio = 0.45
+	desc_scroll.custom_minimum_size = Vector2(0, 44)
+	desc_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	desc_scroll.clip_contents = true
+	sb_vbox.add_child(desc_scroll)
+
+	_sidebar_desc_label = Label.new()
+	_sidebar_desc_label.name = "SidebarChallengeDescription"
+	_sidebar_desc_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sidebar_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sidebar_desc_label.add_theme_font_size_override("font_size", 15)
+	_sidebar_desc_label.modulate = Color(0.82, 0.86, 0.94)
+	desc_scroll.add_child(_sidebar_desc_label)
+
+	# Top 3 Scores card
+	var scores_card := PanelContainer.new()
+	scores_card.name = "SidebarTopScoresCard"
+	scores_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var scores_style := StyleBoxFlat.new()
+	scores_style.bg_color = Color("#0d1018")
+	scores_style.border_color = Color("#252c40")
+	scores_style.set_border_width_all(1)
+	scores_style.set_corner_radius_all(10)
+	scores_style.content_margin_left = 14
+	scores_style.content_margin_right = 14
+	scores_style.content_margin_top = 12
+	scores_style.content_margin_bottom = 12
+	scores_card.add_theme_stylebox_override("panel", scores_style)
+	sb_vbox.add_child(scores_card)
+
+	var scores_vbox := VBoxContainer.new()
+	scores_vbox.add_theme_constant_override("separation", 8)
+	scores_card.add_child(scores_vbox)
+
+	var scores_caption := Label.new()
+	scores_caption.text = "TOP SCORES"
+	scores_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	scores_caption.add_theme_font_size_override("font_size", 11)
+	scores_caption.modulate = Color(0.58, 0.66, 0.80)
+	scores_vbox.add_child(scores_caption)
+
+	_sidebar_top_scores_box = VBoxContainer.new()
+	_sidebar_top_scores_box.name = "SidebarTopScoresBox"
+	_sidebar_top_scores_box.add_theme_constant_override("separation", 6)
+	scores_vbox.add_child(_sidebar_top_scores_box)
+
+	var bottom_spacer := Control.new()
+	bottom_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bottom_spacer.size_flags_stretch_ratio = 0.55
+	bottom_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sb_vbox.add_child(bottom_spacer)
+
+	var sidebar_hint := ButtonIcon.build_prompt_row(
+		["@home", "Pause"],
+		17.0,
+		12,
+		Color(0.55, 0.62, 0.75),
+		BoxContainer.ALIGNMENT_CENTER
+	)
+	sidebar_hint.name = "SidebarPauseHint"
+	sb_vbox.add_child(sidebar_hint)
+
+	_refresh_sidebar_metadata()
+
+	if not resized.is_connected(_update_challenge_game_layout):
+		resized.connect(_update_challenge_game_layout)
+	call_deferred("_update_challenge_game_layout")
+
+
+func _refresh_sidebar_metadata() -> void:
+	if _active_challenge == null:
+		return
+	if _sidebar_name_label != null:
+		_sidebar_name_label.text = _active_challenge.name
+	if _sidebar_desc_label != null:
+		_sidebar_desc_label.text = _active_challenge.details if not _active_challenge.details.is_empty() else ""
+	if _timer_caption_label != null:
+		_timer_caption_label.text = "TIME REMAINING" if _active_challenge.has_time_limit() else "TIME"
+	if _sidebar_medals_row != null:
+		for child in _sidebar_medals_row.get_children():
+			_sidebar_medals_row.remove_child(child)
+			child.queue_free()
+		if _active_challenge.has_medals():
+			var best := AppState.storage.get_top_times(_active_challenge.id, 1)
+			var best_ms := int(best[0].get("time_ms", -1)) if not best.is_empty() else -1
+			for pair in [
+				["gold", _active_challenge.gold_time_seconds],
+				["silver", _active_challenge.silver_time_seconds],
+				["bronze", _active_challenge.bronze_time_seconds],
+			]:
+				var tier: String = str(pair[0])
+				var sec_v: float = float(pair[1])
+				if sec_v <= 0.0 or not _active_challenge.has_earned_medal(tier, best_ms):
+					continue
+				var item := HBoxContainer.new()
+				item.add_theme_constant_override("separation", 4)
+				item.add_child(MedalBadge.new(tier, 18.0))
+				var t_lbl := Label.new()
+				t_lbl.text = UserStorage.format_time_ms(int(round(sec_v * 1000.0)))
+				t_lbl.add_theme_font_size_override("font_size", 12)
+				t_lbl.modulate = Color(0.78, 0.84, 0.94)
+				item.add_child(t_lbl)
+				_sidebar_medals_row.add_child(item)
+			_sidebar_medals_row.visible = (_sidebar_medals_row.get_child_count() > 0)
+		else:
+			_sidebar_medals_row.visible = false
+	_refresh_sidebar_best_time()
+	_update_timer_label()
+
+
+func _reload_active_challenge_from_disk() -> void:
+	if _active_challenge == null or _active_challenge.file_path.is_empty():
+		return
+	var fresh := ChallengeLoader.load_challenge(_active_challenge.file_path)
+	if fresh == null or not fresh.is_valid():
+		if fresh != null:
+			push_warning("SpeedRunner | Failed to reload manifest on retry: %s" % fresh.load_error)
+		return
+	_active_challenge = fresh
+	AppState.active_challenge = fresh
+	_rule_engine = RuleEngine.new(_active_challenge)
+	if _rule_engine.has_errors():
+		push_warning("SpeedRunner | Rule compile errors on reload: %s" % "; ".join(_rule_engine.compile_errors))
+	_refresh_sidebar_metadata()
+	print("SpeedRunner | Reloaded challenge '%s' from disk" % _active_challenge.file_path.get_file())
+
+
+func _refresh_sidebar_best_time() -> void:
+	if _active_challenge == null:
+		_cached_best_time_ms = -1
+		return
+	var top_times := AppState.storage.get_top_times(_active_challenge.id, 3)
+	if top_times.is_empty():
+		_cached_best_time_ms = -1
+		if _sidebar_best_label != null:
+			_sidebar_best_label.visible = false
+	else:
+		_cached_best_time_ms = int(top_times[0].get("time_ms", -1))
+		if _sidebar_best_label != null:
+			_sidebar_best_label.visible = true
+			_sidebar_best_label.text = "Best: %s" % UserStorage.format_time_ms(_cached_best_time_ms)
+	_refresh_sidebar_top_scores(top_times)
+
+
+func _refresh_sidebar_top_scores(top_times: Array) -> void:
+	if _sidebar_top_scores_box == null:
+		return
+	for child in _sidebar_top_scores_box.get_children():
+		_sidebar_top_scores_box.remove_child(child)
+		child.queue_free()
+
+	if top_times.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "No times recorded yet"
+		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_lbl.add_theme_font_size_override("font_size", 13)
+		empty_lbl.modulate = Color(0.52, 0.58, 0.70)
+		_sidebar_top_scores_box.add_child(empty_lbl)
+		return
+
+	const RANK_FONT_SIZES := [24, 19, 15]
+	const RANK_MEDAL_SIZES := [26.0, 22.0, 18.0]
+	const RANK_COLORS := [Color("#ffd166"), Color("#e2e8f5"), Color("#a6b2c8")]
+
+	var count := mini(3, top_times.size())
+	for i in range(count):
+		var t_ms := int(top_times[i].get("time_ms", 0))
+		var fs: int = RANK_FONT_SIZES[i]
+		var msize: float = RANK_MEDAL_SIZES[i]
+		var col: Color = RANK_COLORS[i]
+
+		var row := HBoxContainer.new()
+		row.name = "SidebarTopScoreRow_%d" % (i + 1)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 8)
+
+		var rank_lbl := Label.new()
+		rank_lbl.text = "#%d" % (i + 1)
+		rank_lbl.add_theme_font_size_override("font_size", maxi(12, fs - 3))
+		rank_lbl.add_theme_color_override("font_color", Color(col.r, col.g, col.b, 0.72))
+		row.add_child(rank_lbl)
+
+		var time_lbl := Label.new()
+		time_lbl.text = UserStorage.format_time_ms(t_ms)
+		time_lbl.add_theme_font_size_override("font_size", fs)
+		time_lbl.add_theme_color_override("font_color", col)
+		row.add_child(time_lbl)
+
+		if _active_challenge != null:
+			var tier := _active_challenge.get_medal_for_time_ms(t_ms)
+			if not tier.is_empty():
+				row.add_child(MedalBadge.new(tier, msize))
+
+		_sidebar_top_scores_box.add_child(row)
+
+
+func _update_challenge_game_layout() -> void:
+	if _challenge_game_holder == null or _challenge_play_split == null:
+		return
+	var vp_size := get_viewport_rect().size
+	var split_w := _challenge_play_split.size.x if _challenge_play_split.size.x > 100.0 else vp_size.x
+	var split_h := _challenge_play_split.size.y if _challenge_play_split.size.y > 100.0 else vp_size.y
+	var aspect := 4.0 / 3.0
+	var tex := screen_rect.texture
+	if tex != null and tex.get_width() > 1 and tex.get_height() > 1:
+		aspect = float(tex.get_width()) / float(tex.get_height())
+	elif host != null and host.is_running():
+		aspect = host.get_aspect_ratio()
+	if aspect < 0.5 or aspect > 2.5:
+		aspect = 4.0 / 3.0
+	var max_game_w := maxf(240.0, split_w - 280.0)
+	var ideal_game_w := minf(split_h * aspect, max_game_w)
+	_challenge_game_holder.custom_minimum_size = Vector2(ideal_game_w, 0.0)
+
+
+func _build_countdown_audio() -> void:
+	_beep_player = AudioStreamPlayer.new()
+	_beep_player.name = "CountdownBeepPlayer"
+	_beep_player.volume_db = -12.0
+	add_child(_beep_player)
+	_beep_low_wav = load(SFX_COUNTDOWN_BEEP_PATH) as AudioStream
+	_beep_high_wav = load(SFX_COUNTDOWN_GO_PATH) as AudioStream
+	_win_fanfare_wav = load(SFX_WIN_FANFARE_PATH) as AudioStream
+	_lose_tone_wav = load(SFX_LOSE_TONE_PATH) as AudioStream
+
+
+func _build_result_overlay() -> void:
+	_result_backdrop = ColorRect.new()
+	_result_backdrop.name = "ResultOverlayBackdrop"
+	_result_backdrop.color = Color(0.0, 0.0, 0.0, 0.72)
+	_result_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_result_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_result_backdrop.visible = false
+	add_child(_result_backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_result_backdrop.add_child(center)
+
+	_result_panel = PanelContainer.new()
+	_result_panel.custom_minimum_size = Vector2(460, 0)
+	center.add_child(_result_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	_result_panel.add_child(vbox)
+
+	_result_title = Label.new()
+	_result_title.name = "ResultTitle"
+	_result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_title.add_theme_font_size_override("font_size", 32)
+	vbox.add_child(_result_title)
+
+	_result_medal_row = HBoxContainer.new()
+	_result_medal_row.name = "ResultMedalRow"
+	_result_medal_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_result_medal_row.add_theme_constant_override("separation", 8)
+	_result_medal_row.visible = false
+	vbox.add_child(_result_medal_row)
+
+	_result_medal_badge = MedalBadge.new("", 28.0)
+	_result_medal_row.add_child(_result_medal_badge)
+
+	_result_medal_label = Label.new()
+	_result_medal_label.add_theme_font_size_override("font_size", 18)
+	_result_medal_row.add_child(_result_medal_label)
+
+	_result_message = Label.new()
+	_result_message.name = "ResultMessage"
+	_result_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_result_message.add_theme_font_size_override("font_size", 18)
+	vbox.add_child(_result_message)
+
+	_result_leaderboard_heading = Label.new()
+	_result_leaderboard_heading.text = "Local Leaderboard Standing"
+	_result_leaderboard_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_leaderboard_heading.add_theme_font_size_override("font_size", 15)
+	_result_leaderboard_heading.modulate = Color(0.78, 0.82, 0.92)
+	vbox.add_child(_result_leaderboard_heading)
+
+	_result_leaderboard_box = VBoxContainer.new()
+	_result_leaderboard_box.name = "ResultLeaderboardBox"
+	_result_leaderboard_box.add_theme_constant_override("separation", 4)
+	vbox.add_child(_result_leaderboard_box)
+
+	_result_reset_hint = HBoxContainer.new()
+	_result_reset_hint.name = "ResultResetHint"
+	_result_reset_hint.alignment = BoxContainer.ALIGNMENT_CENTER
+	_result_reset_hint.add_theme_constant_override("separation", 5)
+	_result_reset_hint.visible = false
+	vbox.add_child(_result_reset_hint)
+
+	_result_reset_bar = ProgressBar.new()
+	_result_reset_bar.name = "ResultResetBar"
+	_result_reset_bar.min_value = 0.0
+	_result_reset_bar.max_value = 100.0
+	_result_reset_bar.show_percentage = false
+	_result_reset_bar.custom_minimum_size = Vector2(0, 8)
+	_result_reset_bar.visible = false
+	vbox.add_child(_result_reset_bar)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_theme_constant_override("separation", 14)
+	vbox.add_child(actions)
+
+	_result_retry_btn = Button.new()
+	_result_retry_btn.name = "ResultRetryButton"
+	_result_retry_btn.text = "Retry"
+	_result_retry_btn.custom_minimum_size = Vector2(140, 38)
+	_result_retry_btn.focus_mode = Control.FOCUS_ALL
+	_result_retry_btn.focus_entered.connect(_on_overlay_button_focused)
+	_result_retry_btn.pressed.connect(_on_result_retry_pressed)
+	actions.add_child(_result_retry_btn)
+
+	_result_back_btn = Button.new()
+	_result_back_btn.name = "ResultBackButton"
+	_result_back_btn.text = "Back"
+	_result_back_btn.custom_minimum_size = Vector2(140, 38)
+	_result_back_btn.focus_mode = Control.FOCUS_ALL
+	_result_back_btn.focus_entered.connect(_on_overlay_button_focused)
+	_result_back_btn.pressed.connect(_on_back_pressed)
+	actions.add_child(_result_back_btn)
+
+	var result_hint := ButtonIcon.build_prompt_row(
+		["@a", "Select", "·", "@b", "Back", "·", "Hold", "@select", "Fast Retry"],
+		17.0,
+		12,
+		Color(0.60, 0.66, 0.78),
+		BoxContainer.ALIGNMENT_CENTER
+	)
+	result_hint.name = "ResultControlsHint"
+	vbox.add_child(result_hint)
+
+
+func _build_pause_overlay() -> void:
+	_pause_backdrop = ColorRect.new()
+	_pause_backdrop.name = "PauseOverlayBackdrop"
+	_pause_backdrop.color = Color(0.0, 0.0, 0.0, 0.72)
+	_pause_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pause_backdrop.visible = false
+	add_child(_pause_backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_backdrop.add_child(center)
+
+	_pause_panel = PanelContainer.new()
+	_pause_panel.name = "PausePanel"
+	_pause_panel.custom_minimum_size = Vector2(460, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#181b26")
+	style.border_color = Color("#4cc9f0")
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(24)
+	_pause_panel.add_theme_stylebox_override("panel", style)
+	center.add_child(_pause_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	_pause_panel.add_child(vbox)
+
+	var title := Label.new()
+	title.name = "PauseTitle"
+	title.text = "PAUSED"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_color_override("font_color", Color("#4cc9f0"))
+	vbox.add_child(title)
+
+	_pause_subtitle = Label.new()
+	_pause_subtitle.name = "PauseSubtitle"
+	_pause_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pause_subtitle.add_theme_font_size_override("font_size", 16)
+	_pause_subtitle.modulate = Color(0.82, 0.86, 0.94)
+	vbox.add_child(_pause_subtitle)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_theme_constant_override("separation", 12)
+	vbox.add_child(actions)
+
+	_pause_resume_btn = Button.new()
+	_pause_resume_btn.name = "PauseResumeButton"
+	_pause_resume_btn.text = "Resume"
+	_pause_resume_btn.custom_minimum_size = Vector2(124, 40)
+	_pause_resume_btn.focus_mode = Control.FOCUS_ALL
+	_pause_resume_btn.focus_entered.connect(_on_overlay_button_focused)
+	_pause_resume_btn.pressed.connect(_on_pause_resume_pressed)
+	actions.add_child(_pause_resume_btn)
+
+	_pause_retry_btn = Button.new()
+	_pause_retry_btn.name = "PauseRetryButton"
+	_pause_retry_btn.text = "Retry"
+	_pause_retry_btn.custom_minimum_size = Vector2(124, 40)
+	_pause_retry_btn.focus_mode = Control.FOCUS_ALL
+	_pause_retry_btn.focus_entered.connect(_on_overlay_button_focused)
+	_pause_retry_btn.pressed.connect(_on_pause_retry_pressed)
+	actions.add_child(_pause_retry_btn)
+
+	_pause_quit_btn = Button.new()
+	_pause_quit_btn.name = "PauseQuitButton"
+	_pause_quit_btn.text = "Quit"
+	_pause_quit_btn.custom_minimum_size = Vector2(124, 40)
+	_pause_quit_btn.focus_mode = Control.FOCUS_ALL
+	_pause_quit_btn.focus_entered.connect(_on_overlay_button_focused)
+	_pause_quit_btn.pressed.connect(_on_pause_quit_pressed)
+	actions.add_child(_pause_quit_btn)
+
+	var hint := ButtonIcon.build_prompt_row(
+		["@home", "/", "@b", "Resume", "·", "@a", "Select"],
+		18.0,
+		12,
+		Color(0.60, 0.66, 0.78),
+		BoxContainer.ALIGNMENT_CENTER
+	)
+	hint.name = "PauseControlsHint"
+	vbox.add_child(hint)
+
+
+static func _is_home_button_event(event: InputEvent) -> bool:
+	return event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_GUIDE
+
+
+func _on_overlay_button_focused() -> void:
+	if not _suppress_overlay_focus_sfx and not mute_button.button_pressed:
+		AppState.play_ui_sfx("move")
+
+
+func _open_pause_overlay() -> void:
+	if _pause_showing or _result_showing or not host.is_running():
+		return
+	_pause_showing = true
+	_pause_input_ready_msec = Time.get_ticks_msec() + 180
+	host.clear_inputs()
+	host.set_paused(true)
+	audio_player.stream_paused = true
+	if not mute_button.button_pressed:
+		AppState.play_ui_sfx("pause")
+	_pause_subtitle.text = _active_challenge.name if _active_challenge != null else ""
+	_pause_backdrop.visible = true
+	_set_background_modal_blocked(true)
+	_suppress_overlay_focus_sfx = true
+	_pause_retry_btn.grab_focus()
+	_suppress_overlay_focus_sfx = false
+
+
+func _hide_pause_overlay() -> void:
+	_pause_showing = false
+	if _pause_backdrop != null:
+		_pause_backdrop.visible = false
+	if not _result_showing:
+		_set_background_modal_blocked(false)
+
+
+func _on_pause_resume_pressed() -> void:
+	if not _pause_showing:
+		return
+	if not mute_button.button_pressed:
+		AppState.play_ui_sfx("back")
+	_hide_pause_overlay()
+	if host.is_running():
+		if not _rewinding:
+			host.set_paused(false)
+		audio_player.stream_paused = mute_button.button_pressed
+
+
+func _on_pause_retry_pressed() -> void:
+	if not mute_button.button_pressed:
+		AppState.play_ui_sfx("confirm")
+	_hide_pause_overlay()
+	_reload_active_challenge_from_disk()
+	_begin_challenge_countdown()
+
+
+func _on_pause_quit_pressed() -> void:
+	_hide_pause_overlay()
+	_on_back_pressed()
+
+
+func _build_studio_state_picker() -> void:
+	_state_picker_backdrop = ColorRect.new()
+	_state_picker_backdrop.name = "StudioStatePickerBackdrop"
+	_state_picker_backdrop.color = Color(0.0, 0.0, 0.0, 0.72)
+	_state_picker_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_state_picker_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_state_picker_backdrop.visible = false
+	add_child(_state_picker_backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_state_picker_backdrop.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.name = "StudioStatePickerPanel"
+	panel.custom_minimum_size = Vector2(560, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#181b26")
+	style.border_color = Color("#4cc9f0")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(20)
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	panel.add_child(vbox)
+
+	_state_picker_title = Label.new()
+	_state_picker_title.text = "Choose Starting State"
+	_state_picker_title.add_theme_font_size_override("font_size", 22)
+	_state_picker_title.add_theme_color_override("font_color", Color("#f2f5ff"))
+	vbox.add_child(_state_picker_title)
+
+	var sub := Label.new()
+	sub.text = "Boot fresh, load a reusable editor state, jump to an existing challenge's start state, or browse for a .state file."
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_font_size_override("font_size", 12)
+	sub.modulate = Color(0.72, 0.78, 0.88)
+	vbox.add_child(sub)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 220)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.clip_contents = true
+	vbox.add_child(scroll)
+
+	_state_picker_list = VBoxContainer.new()
+	_state_picker_list.name = "StudioStatePickerList"
+	_state_picker_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_state_picker_list.add_theme_constant_override("separation", 6)
+	scroll.add_child(_state_picker_list)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.add_theme_constant_override("separation", 10)
+	vbox.add_child(actions)
+
+	var browse_btn := Button.new()
+	browse_btn.name = "StatePickerBrowseButton"
+	browse_btn.text = "Browse File..."
+	browse_btn.pressed.connect(func() -> void:
+		_close_studio_state_picker(false)
+		_on_load_state_pressed()
+	)
+	actions.add_child(browse_btn)
+
+	_state_picker_fresh_btn = Button.new()
+	_state_picker_fresh_btn.name = "StatePickerFreshButton"
+	_state_picker_fresh_btn.text = "▶ Start Fresh"
+	_state_picker_fresh_btn.custom_minimum_size = Vector2(140, 36)
+	_state_picker_fresh_btn.pressed.connect(func() -> void: _close_studio_state_picker(true))
+	actions.add_child(_state_picker_fresh_btn)
+
+
+func open_studio_state_picker(is_on_rom_load: bool) -> void:
+	if _state_picker_backdrop == null or not host.is_running() or _current_rom_path.is_empty():
+		return
+	_state_picker_on_load = is_on_rom_load
+	_stop_studio_hold_rewind()
+	host.clear_inputs()
+	host.set_paused(true)
+	audio_player.stream_paused = true
+
+	_state_picker_title.text = "Choose Starting State — %s" % _current_rom_path.get_file()
+	_state_picker_fresh_btn.text = "▶ Start Fresh" if is_on_rom_load else "Cancel"
+	_rebuild_studio_state_picker_list()
+
+	_state_picker_backdrop.visible = true
+	_set_background_modal_blocked(true)
+	_state_picker_fresh_btn.grab_focus()
+
+
+func _rebuild_studio_state_picker_list() -> void:
+	for child in _state_picker_list.get_children():
+		child.queue_free()
+
+	var rom_sha := RomLibrary.compute_file_sha256(_current_rom_path) if FileAccess.file_exists(_current_rom_path) else ""
+	var items := StudioStateLibrary.list_available_states(_current_rom_path, rom_sha)
+	if items.is_empty():
+		var empty := Label.new()
+		empty.text = "No saved states found for this ROM yet.\nPlay to a spot and use 'Save State' in the Studio to save reusable editor states."
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty.add_theme_font_size_override("font_size", 13)
+		empty.modulate = Color(0.68, 0.74, 0.84)
+		_state_picker_list.add_child(empty)
+		return
+
+	for item in items:
+		var card := PanelContainer.new()
+		var st := StyleBoxFlat.new()
+		st.bg_color = Color("#1e2334")
+		st.border_color = Color("#313a54")
+		st.set_border_width_all(1)
+		st.set_corner_radius_all(6)
+		st.set_content_margin_all(8)
+		card.add_theme_stylebox_override("panel", st)
+		_state_picker_list.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		card.add_child(row)
+
+		var kind: String = str(item.get("kind", "editor"))
+		var tag := Label.new()
+		tag.custom_minimum_size = Vector2(72, 0)
+		tag.add_theme_font_size_override("font_size", 11)
+		if kind == "editor":
+			tag.text = "[EDITOR]"
+			tag.modulate = Color("#5ce1e6")
+		elif kind == "challenge":
+			tag.text = "[CHALLENGE]"
+			tag.modulate = Color("#4ce07a")
+		else:
+			tag.text = "[QUICK]"
+			tag.modulate = Color("#ffd166")
+		row.add_child(tag)
+
+		var name_lbl := Label.new()
+		name_lbl.text = "%s  (%s)" % [str(item["name"]), RomLibrary.format_bytes(int(item["bytes"]))]
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.clip_text = true
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_lbl.add_theme_font_size_override("font_size", 13)
+		row.add_child(name_lbl)
+
+		var load_btn := Button.new()
+		load_btn.text = "Load"
+		var captured_item := item
+		load_btn.pressed.connect(func() -> void:
+			_close_studio_state_picker(true)
+			if captured_item.has("state_bytes"):
+				load_state_bytes(captured_item["state_bytes"])
+			else:
+				load_state_file(str(captured_item["path"]))
+		)
+		row.add_child(load_btn)
+
+		if kind == "editor":
+			var del_btn := Button.new()
+			del_btn.text = "×"
+			var spath := str(item["path"])
+			del_btn.pressed.connect(func() -> void:
+				StudioStateLibrary.delete_editor_state(_current_rom_path, spath)
+				_rebuild_studio_state_picker_list()
+				if _creator_panel != null:
+					_creator_panel.refresh_editor_states_list()
+			)
+			row.add_child(del_btn)
+
+
+func _close_studio_state_picker(resume_emulation: bool) -> void:
+	if _state_picker_backdrop != null:
+		_state_picker_backdrop.visible = false
+	var export_open := _export_choice_backdrop != null and _export_choice_backdrop.visible
+	if not _result_showing and not _pause_showing and not export_open:
+		_set_background_modal_blocked(false)
+	if resume_emulation and host.is_running():
+		if _state_picker_on_load:
+			_studio_paused = false
+		host.set_paused(_studio_paused)
+		audio_player.stream_paused = mute_button.button_pressed or _studio_paused
+		_sync_studio_playback_ui()
+
+
+func _build_studio_export_modal() -> void:
+	_export_choice_backdrop = ColorRect.new()
+	_export_choice_backdrop.name = "StudioExportChoiceBackdrop"
+	_export_choice_backdrop.color = Color(0.0, 0.0, 0.0, 0.72)
+	_export_choice_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_export_choice_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_export_choice_backdrop.visible = false
+	add_child(_export_choice_backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_export_choice_backdrop.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.name = "StudioExportChoicePanel"
+	panel.custom_minimum_size = Vector2(460, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#181b26")
+	style.border_color = Color("#4cc9f0")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(22)
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "Export Challenge"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color("#f2f5ff"))
+	vbox.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "Choose how to export your challenge:\n• Save creates an editable .challenge/ folder.\n• Share packages a single .challenge zip archive."
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_font_size_override("font_size", 13)
+	sub.modulate = Color(0.76, 0.82, 0.92)
+	vbox.add_child(sub)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	actions.add_theme_constant_override("separation", 12)
+	vbox.add_child(actions)
+
+	_export_choice_save_btn = Button.new()
+	_export_choice_save_btn.name = "ExportSaveFolderButton"
+	_export_choice_save_btn.text = "Save (Folder)"
+	_export_choice_save_btn.custom_minimum_size = Vector2(140, 42)
+	_export_choice_save_btn.pressed.connect(func() -> void:
+		_close_studio_export_modal()
+		if _creator_panel != null:
+			_creator_panel.export_current_challenge_as_directory()
+	)
+	actions.add_child(_export_choice_save_btn)
+
+	_export_choice_share_btn = Button.new()
+	_export_choice_share_btn.name = "ExportShareZipButton"
+	_export_choice_share_btn.text = "Share (Zip)"
+	_export_choice_share_btn.custom_minimum_size = Vector2(140, 42)
+	_export_choice_share_btn.pressed.connect(func() -> void:
+		_close_studio_export_modal()
+		if _creator_panel != null:
+			_creator_panel.export_current_challenge_as_zip()
+	)
+	actions.add_child(_export_choice_share_btn)
+
+	var cancel_btn := Button.new()
+	cancel_btn.name = "ExportCancelButton"
+	cancel_btn.text = "Cancel"
+	cancel_btn.custom_minimum_size = Vector2(96, 42)
+	cancel_btn.pressed.connect(_close_studio_export_modal)
+	actions.add_child(cancel_btn)
+
+
+func open_studio_export_modal() -> void:
+	if _export_choice_backdrop == null or _creator_panel == null:
+		return
+	_stop_studio_hold_rewind()
+	host.clear_inputs()
+	if host.is_running():
+		host.set_paused(true)
+		audio_player.stream_paused = true
+	_export_choice_backdrop.visible = true
+	_set_background_modal_blocked(true)
+	_export_choice_save_btn.grab_focus()
+
+
+func _close_studio_export_modal() -> void:
+	if _export_choice_backdrop != null:
+		_export_choice_backdrop.visible = false
+	var picker_open := _state_picker_backdrop != null and _state_picker_backdrop.visible
+	if not _result_showing and not _pause_showing and not picker_open:
+		_set_background_modal_blocked(false)
+	if host.is_running():
+		host.set_paused(_studio_paused)
+		audio_player.stream_paused = mute_button.button_pressed or _studio_paused
+		_sync_studio_playback_ui()
+
+
+func _set_background_modal_blocked(blocked: bool) -> void:
+	if main_content == null:
+		return
+	main_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if blocked else Control.FOCUS_BEHAVIOR_INHERITED
+	main_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED if blocked else Control.MOUSE_BEHAVIOR_INHERITED
+
+
+func _hide_result_overlay() -> void:
+	_result_showing = false
+	_result_is_win = false
+	_score_reset_hold_sec = 0.0
+	_score_reset_consumed = false
+	if _result_reset_bar != null:
+		_result_reset_bar.visible = false
+		_result_reset_bar.value = 0.0
+	if _result_backdrop != null:
+		_result_backdrop.visible = false
+	_set_background_modal_blocked(false)
+
+
+func _set_result_reset_hint_mode(mode: int) -> void:
+	if _result_reset_hint == null:
+		return
+	if _result_reset_hint_mode == mode and _result_reset_hint.visible == (mode != 0):
+		return
+	_result_reset_hint_mode = mode
+	if mode == 0:
+		_result_reset_hint.visible = false
+		return
+	_result_reset_hint.visible = true
+	if mode == 1:
+		ButtonIcon.populate_prompt_row(
+			_result_reset_hint,
+			["Hold", "@l", "+", "@r", "to reset all scores"],
+			17.0,
+			12,
+			Color(0.68, 0.72, 0.8)
+		)
+	else:
+		ButtonIcon.populate_prompt_row(
+			_result_reset_hint,
+			["Keep holding", "@l", "+", "@r", "to clear scores..."],
+			17.0,
+			12,
+			Color(1.0, 0.65, 0.45)
+		)
+
+
+func _update_score_reset_hold(delta: float) -> void:
+	if not _result_is_win or _active_challenge == null:
+		return
+	var has_scores := not AppState.storage.get_top_times(_active_challenge.id, 1).is_empty()
+	var holding := Input.is_action_pressed("pad_l") and Input.is_action_pressed("pad_r")
+	if not holding:
+		_score_reset_hold_sec = 0.0
+		_score_reset_consumed = false
+		_result_reset_bar.visible = false
+		_result_reset_bar.value = 0.0
+		_set_result_reset_hint_mode(1 if has_scores else 0)
+		return
+
+	if not has_scores or _score_reset_consumed:
+		return
+
+	_score_reset_hold_sec += delta
+	_set_result_reset_hint_mode(2)
+	_result_reset_bar.visible = true
+	_result_reset_bar.value = clampf((_score_reset_hold_sec / HOLD_RESET_SECONDS) * 100.0, 0.0, 100.0)
+
+	if _score_reset_hold_sec >= HOLD_RESET_SECONDS:
+		_score_reset_consumed = true
+		_score_reset_hold_sec = 0.0
+		_result_reset_bar.visible = false
+		_result_reset_bar.value = 0.0
+		AppState.storage.clear_leaderboard(_active_challenge.id)
+		_refresh_sidebar_metadata()
+		for child in _result_leaderboard_box.get_children():
+			child.queue_free()
+		var cleared_lbl := Label.new()
+		cleared_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cleared_lbl.text = "All scores cleared!"
+		cleared_lbl.modulate = Color(1.0, 0.75, 0.5)
+		_result_leaderboard_box.add_child(cleared_lbl)
+		_set_result_reset_hint_mode(0)
+		print("SpeedRunner | Cleared leaderboard for '%s'" % _active_challenge.id)
+
+
+func _apply_result_panel_style(border_hex: String) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#181b26")
+	style.border_color = Color(border_hex)
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(24)
+	_result_panel.add_theme_stylebox_override("panel", style)
+
+
+func _handle_challenge_win() -> void:
+	if not _run_active or _result_showing:
+		return
+	_run_active = false
+	_result_showing = true
+	_result_is_win = true
+	_score_reset_hold_sec = 0.0
+	_score_reset_consumed = false
+	_result_input_ready_msec = Time.get_ticks_msec() + RESULT_INPUT_GRACE_MSEC
+
+	host.clear_inputs()
+	host.set_speed_scale(1.0)
+	_studio_paused = false
+	host.set_paused(true)
+	audio_player.stream_paused = true
+	if not mute_button.button_pressed and _beep_player != null:
+		_beep_player.stream = _win_fanfare_wav
+		_beep_player.play()
+
+	var time_ms := int(round(_run_elapsed_sec * 1000.0))
+	var standing := AppState.storage.record_time(_active_challenge.id, time_ms)
+	_refresh_sidebar_metadata()
+	var rank: int = int(standing.get("rank", 1))
+	var total: int = int(standing.get("total", 1))
+
+	_apply_result_panel_style("#4ce07a")
+	_result_title.text = "CHALLENGE COMPLETE!"
+	_result_title.add_theme_color_override("font_color", Color("#4ce07a"))
+
+	var earned_medal := _active_challenge.get_medal_for_time_ms(time_ms)
+	if not earned_medal.is_empty():
+		_result_medal_badge.set_medal(earned_medal)
+		_result_medal_label.text = "%s MEDAL!" % earned_medal.to_upper()
+		var mcol := Color("#ffd166") if earned_medal == "gold" else (Color("#dce4f0") if earned_medal == "silver" else Color("#e09158"))
+		_result_medal_label.add_theme_color_override("font_color", mcol)
+		_result_medal_row.visible = true
+	else:
+		_result_medal_row.visible = false
+
+	var badge := "  (NEW BEST!)" if rank == 1 else ""
+	_result_message.text = "Time: %s  —  Rank #%d of %d%s" % [
+		UserStorage.format_time_ms(time_ms),
+		rank,
+		total,
+		badge,
+	]
+
+	_result_leaderboard_heading.visible = true
+	_result_leaderboard_box.visible = true
+	for child in _result_leaderboard_box.get_children():
+		child.queue_free()
+
+	var window: Variant = standing.get("window", [])
+	if window is Array:
+		for row_v in window:
+			if not (row_v is Dictionary):
+				continue
+			var row: Dictionary = row_v
+			var is_cur := bool(row.get("is_current", false))
+			var row_time_ms := int(row.get("time_ms", 0))
+			var row_medal := _active_challenge.get_medal_for_time_ms(row_time_ms)
+			var row_hbox := HBoxContainer.new()
+			row_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+			row_hbox.add_theme_constant_override("separation", 6)
+			if not row_medal.is_empty():
+				row_hbox.add_child(MedalBadge.new(row_medal, 20.0))
+			var lbl := Label.new()
+			var prefix := "▶ " if is_cur else "   "
+			var suffix := "  (THIS RUN)" if is_cur else ""
+			lbl.text = "%s#%d   %s%s" % [
+				prefix,
+				int(row.get("rank", 0)),
+				UserStorage.format_time_ms(row_time_ms),
+				suffix,
+			]
+			if is_cur:
+				lbl.add_theme_color_override("font_color", Color("#ffd166"))
+			row_hbox.add_child(lbl)
+			_result_leaderboard_box.add_child(row_hbox)
+
+	_set_result_reset_hint_mode(1)
+	_result_reset_bar.visible = false
+	_result_reset_bar.value = 0.0
+	_result_backdrop.visible = true
+	_set_background_modal_blocked(true)
+	_focus_result_retry_after_grace()
+	print("SpeedRunner | WIN '%s' in %s (Rank #%d/%d)" % [
+		_active_challenge.name,
+		UserStorage.format_time_ms(time_ms),
+		rank,
+		total,
+	])
+
+
+func _handle_challenge_lose(message: String) -> void:
+	if not _run_active or _result_showing:
+		return
+	_run_active = false
+	_result_showing = true
+	_result_is_win = false
+	_result_input_ready_msec = Time.get_ticks_msec() + RESULT_INPUT_GRACE_MSEC
+
+	host.clear_inputs()
+	host.set_speed_scale(1.0)
+	_studio_paused = false
+	host.set_paused(true)
+	audio_player.stream_paused = true
+	if not mute_button.button_pressed and _beep_player != null:
+		_beep_player.stream = _lose_tone_wav
+		_beep_player.play()
+
+	_apply_result_panel_style("#e05252")
+	_result_title.text = "CHALLENGE FAILED"
+	_result_title.add_theme_color_override("font_color", Color("#ff6b6b"))
+	_result_medal_row.visible = false
+	var time_ms := int(round(_run_elapsed_sec * 1000.0))
+	_result_message.text = "%s\nTime: %s" % [message, UserStorage.format_time_ms(time_ms)]
+
+	_result_leaderboard_heading.visible = false
+	_result_leaderboard_box.visible = false
+	_set_result_reset_hint_mode(0)
+	_result_reset_bar.visible = false
+	_result_backdrop.visible = true
+	_set_background_modal_blocked(true)
+	_focus_result_retry_after_grace()
+	print("SpeedRunner | LOSE '%s': %s (at %s)" % [
+		_active_challenge.name,
+		message,
+		UserStorage.format_time_ms(time_ms),
+	])
+
+
+func _handle_challenge_rewind(message: String, rewind_seconds: float) -> void:
+	if not _run_active or _result_showing or _rewinding:
+		return
+
+	_rewind_token += 1
+	var token := _rewind_token
+	_rewinding = true
+
+	host.clear_inputs()
+	host.set_paused(true)
+	# Keep AudioStreamPlayer active so reversed game PCM streams cleanly during rewind.
+	audio_player.stream_paused = mute_button.button_pressed
+
+	_set_rewind_visual_active(true)
+	print("SpeedRunner | REWIND %.2fs '%s': %s" % [rewind_seconds, _active_challenge.name, message])
+
+	const TICK_SEC := 0.032
+	var interval := maxf(0.01, host.get_rewind_interval_seconds())
+	var total_pops := maxi(1, int(round(rewind_seconds / interval)))
+	var visual_ticks := clampi(total_pops, 1, 24)
+	var remaining_pops := total_pops
+	var hit_start := false
+
+	for tick in range(visual_ticks):
+		while _pause_showing:
+			if token != _rewind_token or not is_inside_tree():
+				return
+			await get_tree().process_frame
+		if token != _rewind_token or not is_inside_tree():
+			return
+		var ticks_left := visual_ticks - tick
+		var pops_this_tick := maxi(1, int(ceil(float(remaining_pops) / float(ticks_left))))
+		var popped := host.pop_rewind_step(pops_this_tick, TICK_SEC * 1.05, true)
+		remaining_pops -= popped
+		if popped < pops_this_tick:
+			hit_start = true
+			if _active_challenge != null and not _active_challenge.starting_state.is_empty():
+				load_state_bytes(_active_challenge.starting_state)
+			break
+		await get_tree().create_timer(TICK_SEC).timeout
+
+	while _pause_showing:
+		if token != _rewind_token or not is_inside_tree():
+			return
+		await get_tree().process_frame
+	if token != _rewind_token or not is_inside_tree():
+		return
+
+	if _rule_engine != null:
+		if hit_start:
+			_rule_engine.reset()
+		else:
+			_rule_engine.reset_pending()
+	if host.is_rewind_enabled() and host.get_rewind_snapshot_count() == 0:
+		host.push_rewind_snapshot()
+
+	_rewinding = false
+	_set_rewind_visual_active(false)
+	host.clear_inputs()
+	host.set_paused(false)
+	audio_player.stream_paused = mute_button.button_pressed
+
+
+func _focus_result_retry_after_grace() -> void:
+	_result_retry_btn.disabled = true
+	_result_back_btn.disabled = true
+	var owner := get_viewport().gui_get_focus_owner() if get_viewport() != null else null
+	if owner != null:
+		owner.release_focus()
+	await get_tree().create_timer(float(RESULT_INPUT_GRACE_MSEC) / 1000.0).timeout
+	if not is_inside_tree() or not _result_showing:
+		return
+	_result_retry_btn.disabled = false
+	_result_back_btn.disabled = false
+	_suppress_overlay_focus_sfx = true
+	_result_retry_btn.grab_focus()
+	_suppress_overlay_focus_sfx = false
+
+
+func _on_result_retry_pressed() -> void:
+	if not mute_button.button_pressed:
+		AppState.play_ui_sfx("confirm")
+	_hide_result_overlay()
+	_reload_active_challenge_from_disk()
+	_begin_challenge_countdown()
+
+
+func _play_countdown_beep(high: bool) -> void:
+	if mute_button.button_pressed or _beep_player == null:
+		return
+	_beep_player.stream = _beep_high_wav if high else _beep_low_wav
+	_beep_player.play()
+
+
+func _update_timer_label() -> void:
+	if _timer_label == null or _active_challenge == null:
+		return
+	var elapsed_ms := int(round(_run_elapsed_sec * 1000.0))
+	if _live_medal_badge != null:
+		_live_medal_badge.set_medal(_active_challenge.get_discovered_medal_for_time_ms(elapsed_ms, _cached_best_time_ms))
+	if _active_challenge.has_time_limit():
+		var remaining := maxf(0.0, _active_challenge.time_limit_seconds - _run_elapsed_sec)
+		_timer_label.text = UserStorage.format_time_ms(int(round(remaining * 1000.0)))
+		if remaining <= 3.0:
+			_timer_label.add_theme_color_override("font_color", Color("#ff5964"))
+		elif remaining <= 5.0:
+			_timer_label.add_theme_color_override("font_color", Color("#ff9f43"))
+		else:
+			_timer_label.add_theme_color_override("font_color", Color("#ffd166"))
+	else:
+		_timer_label.text = UserStorage.format_time_ms(elapsed_ms)
+		_timer_label.add_theme_color_override("font_color", Color("#ffd166"))
+
+
+func _cancel_countdown() -> void:
+	_countdown_token += 1
+	_in_countdown = false
+	if _countdown_overlay != null:
+		_countdown_overlay.visible = false
+
+
+func _build_rewind_shader() -> void:
+	var shader := load(REWIND_SHADER_PATH) as Shader
+	if shader != null:
+		_rewind_material = ShaderMaterial.new()
+		_rewind_material.shader = shader
+		_rewind_material.set_shader_parameter("intensity", 1.0)
+
+
+func _set_rewind_visual_active(active: bool) -> void:
+	if screen_rect != null:
+		screen_rect.material = _rewind_material if (active and _rewind_material != null) else null
+	if _rewind_overlay != null:
+		_rewind_overlay.visible = active
+
+
+func _cancel_rewind() -> void:
+	_rewind_token += 1
+	_rewinding = false
+	_studio_hold_rewinding = false
+	_studio_hold_rewinding_mouse = false
+	_studio_hold_rewinding_key = false
+	_studio_rewind_accum = 0.0
+	_set_rewind_visual_active(false)
+	_sync_studio_playback_ui()
+
+
+func _get_rewind_buffer_seconds() -> float:
+	if host == null or not host.is_running() or not host.is_rewind_enabled():
+		return 0.0
+	return float(host.get_rewind_snapshot_count()) * host.get_rewind_interval_seconds()
+
+
+func _sync_studio_playback_ui() -> void:
+	if _creator_panel == null:
+		return
+	_creator_panel.set_playback_state(
+		_studio_paused,
+		_studio_speed_scale,
+		_studio_hold_rewinding or _rewinding,
+		_get_rewind_buffer_seconds()
+	)
+
+
+func set_studio_paused(paused: bool) -> void:
+	if not host.is_running() or _active_challenge != null:
+		return
+	if _studio_hold_rewinding or _rewinding:
+		_studio_was_paused_before_rewind = paused
+		_studio_paused = paused
+		_sync_studio_playback_ui()
+		return
+	_studio_paused = paused
+	host.set_paused(paused)
+	audio_player.stream_paused = mute_button.button_pressed or paused
+	if _creator_panel != null:
+		_creator_panel.update_live_ram_preview()
+	_sync_studio_playback_ui()
+
+
+func toggle_studio_pause() -> void:
+	set_studio_paused(not _studio_paused)
+
+
+func set_studio_speed_scale(scale: float) -> void:
+	if _active_challenge != null:
+		return
+	_studio_speed_scale = clampf(scale, 0.05, 8.0)
+	if host != null:
+		host.set_speed_scale(_studio_speed_scale)
+	_show_notice("Speed: %d%%" % int(round(_studio_speed_scale * 100.0)), 1400)
+	_sync_studio_playback_ui()
+
+
+func step_studio_speed(direction: int) -> void:
+	var best_idx := STUDIO_SPEED_PRESETS.size() - 1
+	var best_dist := 999.0
+	for i in range(STUDIO_SPEED_PRESETS.size()):
+		var d := absf(STUDIO_SPEED_PRESETS[i] - _studio_speed_scale)
+		if d < best_dist:
+			best_dist = d
+			best_idx = i
+	var next_idx := clampi(best_idx + direction, 0, STUDIO_SPEED_PRESETS.size() - 1)
+	set_studio_speed_scale(STUDIO_SPEED_PRESETS[next_idx])
+
+
+func step_studio_frame() -> void:
+	if not host.is_running() or _active_challenge != null or _rewinding or _studio_hold_rewinding:
+		return
+	if not _studio_paused:
+		set_studio_paused(true)
+	if _creator_panel == null or not _creator_panel.is_text_input_focused():
+		var mask := 0
+		for action_name in _active_input_map:
+			if Input.is_action_pressed(action_name):
+				mask |= (1 << int(_active_input_map[action_name]))
+		host.set_input_mask(0, mask)
+	else:
+		host.clear_inputs()
+	host.step_frame()
+	if _creator_panel != null:
+		_creator_panel.update_live_ram_preview()
+	_sync_studio_playback_ui()
+
+
+func _set_studio_hold_rewind_mouse(holding: bool) -> void:
+	_studio_hold_rewinding_mouse = holding
+	_update_studio_hold_rewind_state()
+
+
+func _set_studio_hold_rewind_key(holding: bool) -> void:
+	_studio_hold_rewinding_key = holding
+	_update_studio_hold_rewind_state()
+
+
+func _stop_studio_hold_rewind() -> void:
+	_studio_hold_rewinding_mouse = false
+	_studio_hold_rewinding_key = false
+	_update_studio_hold_rewind_state()
+
+
+func _update_studio_hold_rewind_state() -> void:
+	var want_hold := (_studio_hold_rewinding_mouse or _studio_hold_rewinding_key) and _creator_panel != null and _active_challenge == null and host != null and host.is_running()
+	if want_hold == _studio_hold_rewinding:
+		return
+	if want_hold:
+		if _rewinding:
+			_cancel_rewind()
+		_studio_was_paused_before_rewind = _studio_paused
+		_studio_hold_rewinding = true
+		_studio_rewind_accum = STUDIO_REWIND_STEP_SEC
+		host.clear_inputs()
+		host.set_paused(true)
+		audio_player.stream_paused = mute_button.button_pressed
+		_set_rewind_visual_active(true)
+		_sync_studio_playback_ui()
+	else:
+		_studio_hold_rewinding = false
+		_studio_rewind_accum = 0.0
+		_set_rewind_visual_active(false)
+		if host != null and host.is_running():
+			_studio_paused = _studio_was_paused_before_rewind
+			host.set_paused(_studio_paused)
+			audio_player.stream_paused = mute_button.button_pressed or _studio_paused
+		if _creator_panel != null:
+			_creator_panel.update_live_ram_preview()
+		_sync_studio_playback_ui()
+
+
+func _process_studio_hold_rewind(delta: float) -> void:
+	if not host.is_running():
+		_stop_studio_hold_rewind()
+		return
+	_studio_rewind_accum += delta
+	var steps := 0
+	while _studio_rewind_accum >= STUDIO_REWIND_STEP_SEC and steps < 3:
+		_studio_rewind_accum -= STUDIO_REWIND_STEP_SEC
+		steps += 1
+		var popped := host.pop_rewind_step(1, STUDIO_REWIND_STEP_SEC + 0.004, true)
+		if popped > 0:
+			if _creator_panel != null:
+				_creator_panel.update_live_ram_preview()
+			_sync_studio_playback_ui()
+		else:
+			_sync_studio_playback_ui()
+			break
+
+
+func trigger_studio_rewind(rewind_seconds: float) -> void:
+	if not host.is_running() or _active_challenge != null or _rewinding or _studio_hold_rewinding:
+		return
+	if host.get_rewind_snapshot_count() <= 0:
+		_show_notice("Rewind buffer is empty")
+		return
+
+	_rewind_token += 1
+	var token := _rewind_token
+	_rewinding = true
+	var was_paused := _studio_paused
+
+	host.clear_inputs()
+	host.set_paused(true)
+	audio_player.stream_paused = mute_button.button_pressed
+
+	_set_rewind_visual_active(true)
+	_sync_studio_playback_ui()
+
+	var interval := maxf(0.01, host.get_rewind_interval_seconds())
+	var total_pops := maxi(1, int(round(rewind_seconds / interval)))
+	var visual_ticks := clampi(total_pops, 1, 24)
+	var remaining_pops := total_pops
+
+	for tick in range(visual_ticks):
+		if token != _rewind_token or not is_inside_tree():
+			return
+		var ticks_left := visual_ticks - tick
+		var pops_this_tick := maxi(1, int(ceil(float(remaining_pops) / float(ticks_left))))
+		var popped := host.pop_rewind_step(pops_this_tick, STUDIO_REWIND_STEP_SEC + 0.004, true)
+		remaining_pops -= popped
+		if _creator_panel != null:
+			_creator_panel.update_live_ram_preview()
+		_sync_studio_playback_ui()
+		if popped == 0:
+			break
+		await get_tree().create_timer(STUDIO_REWIND_STEP_SEC).timeout
+
+	if token != _rewind_token or not is_inside_tree():
+		return
+
+	_rewinding = false
+	_set_rewind_visual_active(false)
+	_studio_paused = was_paused
+	host.set_paused(_studio_paused)
+	audio_player.stream_paused = mute_button.button_pressed or _studio_paused
+	if _creator_panel != null:
+		_creator_panel.update_live_ram_preview()
+	_sync_studio_playback_ui()
+
+
+static func get_countdown_steps(fast_mode: bool) -> Array[Dictionary]:
+	if fast_mode:
+		return [
+			{ "text": "1", "color": Color("#ff9f43") },
+		]
+	return [
+		{ "text": "3", "color": Color("#ffd166") },
+		{ "text": "2", "color": Color("#ffd166") },
+		{ "text": "1", "color": Color("#ff9f43") },
+	]
+
+
+func _begin_challenge_countdown() -> void:
+	if not host.is_running():
+		return
+
+	_cancel_rewind()
+	_hide_pause_overlay()
+	_hide_result_overlay()
+	if _cheer_overlay != null:
+		_cheer_overlay.clear_effects()
+	if _rule_engine != null:
+		_rule_engine.reset()
+	_countdown_token += 1
+	var token := _countdown_token
+	_in_countdown = true
+	_run_active = false
+	_run_elapsed_sec = 0.0
+	_frame_count = 0
+	_update_timer_label()
+
+	host.clear_inputs()
+	host.set_speed_scale(1.0)
+	_studio_paused = false
+	host.set_paused(true)
+	audio_player.stream_paused = true
+
+	var max_rw := _active_challenge.get_max_rewind_seconds() if _active_challenge != null else 0.0
+	if max_rw > 0.0:
+		host.set_rewind_enabled(true, max_rw + 2.0, 3)
+	else:
+		host.set_rewind_enabled(false, 0.0, 3)
+
+	if _active_challenge != null and not _active_challenge.starting_state.is_empty():
+		load_state_bytes(_active_challenge.starting_state)
+	else:
+		host.reset()
+		host.step_frame()
+		host.clear_audio_buffer()
+	host.clear_rewind_buffer()
+
+	_countdown_overlay.visible = true
+	_countdown_dim.visible = true
+	_countdown_label.modulate = Color.WHITE
+
+	var fast_mode := Input.is_action_pressed("pad_select") or AppState.consume_fast_start()
+	var steps := get_countdown_steps(fast_mode)
+
+	for step in steps:
+		if token != _countdown_token or not is_inside_tree():
+			return
+		_show_countdown_text(step["text"], step["color"])
+		_play_countdown_beep(false)
+		await get_tree().create_timer(COUNTDOWN_STEP_SECONDS).timeout
+
+	if token != _countdown_token or not is_inside_tree():
+		return
+
+	# GO! Immediately start gameplay, timer, and audio while fading "GO!" out.
+	_countdown_dim.visible = false
+	_show_countdown_text("GO!", Color("#4ce07a"))
+	_play_countdown_beep(true)
+
+	_in_countdown = false
+	_run_active = true
+	if host.is_rewind_enabled():
+		host.clear_rewind_buffer()
+		host.push_rewind_snapshot()
+	host.set_paused(false)
+	audio_player.stream_paused = mute_button.button_pressed
+
+	var fade := create_tween()
+	fade.set_parallel(true)
+	fade.tween_property(_countdown_label, "modulate:a", 0.0, GO_FADE_SECONDS).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	fade.tween_property(_countdown_label, "scale", Vector2(1.25, 1.25), GO_FADE_SECONDS).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	await fade.finished
+
+	if token != _countdown_token or not is_inside_tree():
+		return
+	_countdown_overlay.visible = false
+	_countdown_label.modulate = Color.WHITE
+	_countdown_label.scale = Vector2.ONE
+
+
+func _show_countdown_text(text: String, color: Color) -> void:
+	_countdown_label.text = text
+	_countdown_label.add_theme_color_override("font_color", color)
+	_countdown_label.modulate = Color.WHITE
+	_countdown_label.pivot_offset = _countdown_label.get_combined_minimum_size() * 0.5
+	_countdown_label.scale = Vector2(1.35, 1.35)
+	var pop := create_tween()
+	pop.tween_property(_countdown_label, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func save_state_bytes() -> PackedByteArray:
+	if not host.is_running():
+		_show_notice("No ROM running to save state")
+		return PackedByteArray()
+	var data := host.save_state()
+	if data.is_empty():
+		_show_notice("Core failed to capture save state")
+	return data
+
+
+func load_state_bytes(data: PackedByteArray) -> bool:
+	if not host.is_running():
+		_show_notice("Load a ROM before loading a save state")
+		return false
+	if data.is_empty():
+		_show_notice("Save state is empty")
+		return false
+	# Ensure core has executed at least one frame so lazy PPU/APU buffers are initialized.
+	if _frame_count == 0:
+		host.step_frame()
+	var err := host.load_state(data)
+	if err != OK:
+		_show_notice("Failed to load state: %s" % host.get_last_error())
+		push_error("SpeedRunner | load_state failed (%d): %s" % [err, host.get_last_error()])
+		return false
+	# Render one frame if paused so the restored screen is immediately visible.
+	if host.is_paused():
+		host.step_frame()
+		host.clear_audio_buffer()
+	if _active_challenge == null and host.is_rewind_enabled():
+		host.clear_rewind_buffer()
+		host.push_rewind_snapshot()
+	if _creator_panel != null:
+		_creator_panel.update_live_ram_preview()
+	_sync_studio_playback_ui()
+	_show_notice("Loaded state (%d bytes)" % data.size())
+	print("SpeedRunner | Loaded save state (%d bytes)" % data.size())
+	return true
+
+
+func save_state_file(path: String) -> bool:
+	var data := save_state_bytes()
+	if data.is_empty():
+		return false
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		_show_notice("Could not write state file: %s" % path.get_file())
+		push_error("SpeedRunner | Could not open state file for write: %s" % path)
+		return false
+	file.store_buffer(data)
+	file.close()
+	_quick_state = data
+	_show_notice("Saved state to %s (%d bytes)" % [path.get_file(), data.size()])
+	print("SpeedRunner | Saved state to '%s' (%d bytes)" % [path, data.size()])
+	return true
+
+
+func load_state_file(path: String) -> bool:
+	var data := PackedByteArray()
+	if DirAccess.dir_exists_absolute(path):
+		var st_path := path.path_join(ChallengeLoader.STATE_ENTRY)
+		if not FileAccess.file_exists(st_path):
+			_show_notice("No starting-state.state in %s" % path.get_file())
+			return false
+		data = FileAccess.get_file_as_bytes(st_path)
+	elif not FileAccess.file_exists(path):
+		_show_notice("State file not found: %s" % path.get_file())
+		return false
+	elif path.to_lower().ends_with(".challenge") or path.to_lower().ends_with(".zip"):
+		var zip := ZIPReader.new()
+		var open_err := zip.open(path)
+		if open_err != OK:
+			_show_notice("Failed to open archive: %s" % path.get_file())
+			return false
+		if not zip.file_exists("starting-state.state"):
+			zip.close()
+			_show_notice("No starting-state.state in %s" % path.get_file())
+			return false
+		data = zip.read_file("starting-state.state")
+		zip.close()
+	else:
+		data = FileAccess.get_file_as_bytes(path)
+	if data.is_empty():
+		_show_notice("State file is empty: %s" % path.get_file())
+		return false
+	var ok := load_state_bytes(data)
+	if ok:
+		_quick_state = data
+	return ok
+
+
+func quick_save_state() -> bool:
+	if not host.is_running():
+		return false
+	return save_state_file(_get_quick_state_path())
+
+
+func quick_load_state() -> bool:
+	if not host.is_running():
+		return false
+	if not _quick_state.is_empty():
+		return load_state_bytes(_quick_state)
+	var quick_path := _get_quick_state_path()
+	if FileAccess.file_exists(quick_path):
+		return load_state_file(quick_path)
+	_show_notice("No quick state saved yet (press F5)")
+	return false
+
+
+func _get_quick_state_path() -> String:
+	var stem := _current_rom_path.get_file().get_basename()
+	if stem.is_empty():
+		stem = "quicksave"
+	return CoreResolver.get_save_dir().path_join("%s.%s.state" % [stem, _current_core_name])
+
+
+func _show_notice(message: String, duration_msec: int = 2500) -> void:
+	_status_notice = message
+	_status_notice_until_msec = Time.get_ticks_msec() + duration_msec
+	status_label.text = message
+
+
+func _on_frame_completed() -> void:
+	_frame_count += 1
+	if _frame_count == 1 and _challenge_game_holder != null:
+		_update_challenge_game_layout()
+	if _active_challenge != null and _run_active and _rule_engine != null and not _in_countdown and not _result_showing and not _rewinding:
+		var eval_res := _rule_engine.evaluate(Callable(host, "read_ram_u8"), _run_elapsed_sec)
+		var cheers: Variant = eval_res.get("cheers", [])
+		if cheers is Array and _cheer_overlay != null:
+			for ch_item in cheers:
+				if ch_item is Dictionary:
+					_cheer_overlay.trigger_cheer(
+						str(ch_item.get("effect", "yay")),
+						str(ch_item.get("name", "")),
+						mute_button.button_pressed
+					)
+		var status: String = eval_res.get("status", RuleEngine.STATUS_PLAYING)
+		if status == RuleEngine.STATUS_WIN:
+			_run_elapsed_sec = float(eval_res.get("elapsed_sec", _run_elapsed_sec))
+			_update_timer_label()
+			_handle_challenge_win()
+			return
+		elif status == RuleEngine.STATUS_LOSE:
+			_run_elapsed_sec = float(eval_res.get("elapsed_sec", _run_elapsed_sec))
+			_update_timer_label()
+			_handle_challenge_lose(str(eval_res.get("message", "Challenge failed!")))
+			return
+		elif status == RuleEngine.STATUS_REWIND:
+			_handle_challenge_rewind(
+				str(eval_res.get("message", "Rewinding!")),
+				float(eval_res.get("rewind_seconds", 3.0)),
+			)
+			return
+		elif eval_res.has("locked_elapsed_sec") and str(eval_res.get("pending_status", "")) != RuleEngine.STATUS_REWIND:
+			_run_elapsed_sec = float(eval_res["locked_elapsed_sec"])
+			_update_timer_label()
+
+	if _creator_panel != null and _creator_panel.visible and _frame_count % 6 == 0:
+		_creator_panel.update_live_ram_preview()
+		_sync_studio_playback_ui()
+
+	if _frame_count % 10 == 0:
+		if Time.get_ticks_msec() < _status_notice_until_msec and not _status_notice.is_empty():
+			status_label.text = _status_notice
+			return
+		if _is_nes_core(_current_core_name):
+			var powerup := host.read_ram_u8(0x0756)
+			var page := host.read_ram_u8(0x006D)
+			var x_pos := host.read_ram_u8(0x0086)
+			var world_x := (page * 256) + x_pos if (page >= 0 and x_pos >= 0) else -1
+			status_label.text = "%.1f FPS | Frame %d | RAM %d B | $0756=%d | X=%d" % [
+				Engine.get_frames_per_second(),
+				_frame_count,
+				host.get_ram_size(),
+				powerup,
+				world_x,
+			]
+		else:
+			status_label.text = "%.1f FPS | Frame %d | %.0f Hz | RAM %d B" % [
+				Engine.get_frames_per_second(),
+				_frame_count,
+				host.get_sample_rate(),
+				host.get_ram_size(),
+			]
+
+
+func _is_nes_core(core_name: String) -> bool:
+	var lower := core_name.to_lower().strip_edges()
+	for nes_core in NES_CORES:
+		if lower == nes_core or lower.begins_with(nes_core + "_"):
+			return true
+	return false
+
+
+func _is_snes_core(core_name: String) -> bool:
+	var lower := core_name.to_lower().strip_edges()
+	for snes_core in SNES_CORES:
+		if lower == snes_core or lower.begins_with(snes_core + "_"):
+			return true
+	return false
+
+
+func _is_gb_core(core_name: String) -> bool:
+	var lower := core_name.to_lower().strip_edges()
+	for gb_core in GB_CORES:
+		if lower == gb_core or lower.begins_with(gb_core + "_"):
+			return true
+	return false
+
+
+func _select_input_map_for_core(core_name: String) -> void:
+	if _is_nes_core(core_name):
+		_active_input_map = NES_ACTION_TO_BUTTON
+		controls_hint_label.text = "D-Pad | A/B (X/Z): NES A | X/Y (S/A): NES B | Start: Enter | F5/F9: State"
+	elif _is_gb_core(core_name):
+		_active_input_map = NES_ACTION_TO_BUTTON
+		controls_hint_label.text = "D-Pad | A/B (X/Z): GB A | X/Y (S/A): GB B | Start: Enter | F5/F9: State"
+	elif _is_snes_core(core_name):
+		_active_input_map = SNES_ACTION_TO_BUTTON
+		controls_hint_label.text = "D-Pad | A: SNES B | B: SNES A | X: SNES Y | Y: SNES X | L/R | Start: Enter"
+	else:
+		_active_input_map = STANDARD_ACTION_TO_BUTTON
+		controls_hint_label.text = "D-Pad | ABXY (X/Z/S/A) | L/R (Q/W) | Start: Enter | F5/F9: State"
+
+
+func _find_default_rom() -> String:
+	var home := OS.get_environment("HOME")
+	if not home.is_empty():
+		var candidate := home.path_join(DEFAULT_NES_ROM_REL)
+		if FileAccess.file_exists(candidate):
+			return candidate
+		var nes_dir := home.path_join("roms/nes")
+		if DirAccess.dir_exists_absolute(nes_dir):
+			var dir := DirAccess.open(nes_dir)
+			if dir:
+				for fname in dir.get_files():
+					if fname.to_lower().ends_with(".nes"):
+						return nes_dir.path_join(fname)
+	return ""
+
+
+func _on_reset_pressed() -> void:
+	if not host.is_running():
+		return
+	if _active_challenge != null:
+		_reload_active_challenge_from_disk()
+		_begin_challenge_countdown()
+	else:
+		host.reset()
+		_frame_count = 0
+
+
+func _set_creator_tools_visible(show_tools: bool) -> void:
+	open_rom_button.visible = show_tools
+	save_state_button.visible = show_tools
+	load_state_button.visible = show_tools
+
+
+func _attach_creator_panel() -> void:
+	var vbox := screen_rect.get_parent()
+	var screen_idx := screen_rect.get_index()
+	var split := HBoxContainer.new()
+	split.name = "CreatorContentSplit"
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_theme_constant_override("separation", 8)
+	vbox.add_child(split)
+	vbox.move_child(split, screen_idx)
+
+	screen_rect.reparent(split)
+	screen_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	screen_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	_creator_panel = CreatorPanel.new()
+	_creator_panel.name = "CreatorPanel"
+	_creator_panel.bind_host(host)
+	_creator_panel.state_jump_requested.connect(func(bytes: PackedByteArray) -> void:
+		load_state_bytes(bytes)
+	)
+	_creator_panel.state_file_load_requested.connect(func(spath: String) -> void:
+		load_state_file(spath)
+	)
+	_creator_panel.open_state_picker_requested.connect(func() -> void:
+		open_studio_state_picker(false)
+	)
+	_creator_panel.export_choice_requested.connect(open_studio_export_modal)
+	_creator_panel.test_challenge_requested.connect(_on_test_exported_challenge)
+	_creator_panel.pause_toggle_requested.connect(toggle_studio_pause)
+	_creator_panel.step_frame_requested.connect(step_studio_frame)
+	_creator_panel.speed_scale_selected.connect(set_studio_speed_scale)
+	_creator_panel.rewind_hold_changed.connect(_set_studio_hold_rewind_mouse)
+	_creator_panel.rewind_burst_requested.connect(trigger_studio_rewind)
+	split.add_child(_creator_panel)
+
+	var top_bar := reset_button.get_parent()
+	_studio_toggle_btn = Button.new()
+	_studio_toggle_btn.name = "StudioToggleButton"
+	_studio_toggle_btn.text = "Hide Studio"
+	_studio_toggle_btn.toggle_mode = true
+	_studio_toggle_btn.button_pressed = true
+	_studio_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_studio_toggle_btn.toggled.connect(func(pressed: bool) -> void:
+		if not pressed:
+			_stop_studio_hold_rewind()
+		_creator_panel.visible = pressed
+		_studio_toggle_btn.text = "Hide Studio" if pressed else "Show Studio"
+	)
+	top_bar.add_child(_studio_toggle_btn)
+
+
+func _on_test_exported_challenge(challenge_path: String, rom_path: String) -> void:
+	var ch := ChallengeLoader.load_challenge(challenge_path)
+	if not ch.is_valid():
+		_show_notice("Could not load exported challenge: %s" % ch.load_error)
+		return
+	_cancel_countdown()
+	audio_player.stop()
+	host.set_audio_playback(null)
+	host.unload()
+	AppState.select_challenge_for_play(ch, rom_path)
+	get_tree().change_scene_to_file("res://scenes/emulator_player.tscn")
+
+
+func _on_open_rom_pressed() -> void:
+	_cancel_countdown()
+	var home := OS.get_environment("HOME")
+	var rom_dirs := AppState.storage.get_rom_directories()
+	if not home.is_empty() and DirAccess.dir_exists_absolute(home.path_join("roms")):
+		rom_dialog.current_dir = home.path_join("roms")
+	elif not rom_dirs.is_empty() and DirAccess.dir_exists_absolute(rom_dirs[0]):
+		rom_dialog.current_dir = rom_dirs[0]
+	if host.is_running():
+		host.set_paused(true)
+		audio_player.stream_paused = true
+	rom_dialog.popup_centered_ratio(0.7)
+
+
+func _on_rom_file_selected(path: String) -> void:
+	_hide_result_overlay()
+	_active_challenge = null
+	_rule_engine = null
+	_run_active = false
+	_timer_label.visible = false
+	host.set_paused(false)
+	var inferred_core := CoreResolver.infer_core_for_rom(path)
+	if start_rom(inferred_core, path) and _creator_panel != null:
+		open_studio_state_picker(true)
+
+
+func _on_save_state_pressed() -> void:
+	if not host.is_running():
+		_show_notice("No ROM running to save state")
+		return
+	_state_dialog_saving = true
+	state_dialog.title = "Save State"
+	state_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	state_dialog.current_dir = CoreResolver.get_save_dir()
+	state_dialog.current_file = _get_quick_state_path().get_file()
+	host.set_paused(true)
+	audio_player.stream_paused = true
+	state_dialog.popup_centered_ratio(0.7)
+
+
+func _on_load_state_pressed() -> void:
+	if not host.is_running():
+		_show_notice("Load a ROM before loading a save state")
+		return
+	_state_dialog_saving = false
+	state_dialog.title = "Load Save State"
+	state_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	state_dialog.current_dir = CoreResolver.get_save_dir()
+	host.set_paused(true)
+	audio_player.stream_paused = true
+	state_dialog.popup_centered_ratio(0.7)
+
+
+func _on_state_file_selected(path: String) -> void:
+	if _state_dialog_saving:
+		save_state_file(path)
+	else:
+		load_state_file(path)
+	host.set_paused(false)
+	audio_player.stream_paused = mute_button.button_pressed
+
+
+func _on_back_pressed() -> void:
+	if not mute_button.button_pressed:
+		AppState.play_ui_sfx("back")
+	_cancel_countdown()
+	_cancel_rewind()
+	audio_player.stop()
+	host.set_audio_playback(null)
+	host.unload()
+	AppState.fade_in_menu_bgm()
+	if _active_challenge != null:
+		AppState.clear_active_challenge()
+		get_tree().change_scene_to_file("res://scenes/challenge_browser.tscn")
+	else:
+		AppState.clear_active_challenge()
+		get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
