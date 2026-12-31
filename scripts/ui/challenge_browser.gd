@@ -114,7 +114,7 @@ func _process(delta: float) -> void:
 		_reset_hold_consumed = false
 		return
 
-	var has_scores := not AppState.storage.get_top_times(_selected_challenge.id, 1).is_empty()
+	var has_scores := not AppState.storage.get_top_times(_selected_challenge.get_score_key(), 1).is_empty()
 	var holding := Input.is_action_pressed("pad_l") and Input.is_action_pressed("pad_r")
 	if not holding:
 		_reset_hold_sec = 0.0
@@ -137,9 +137,9 @@ func _process(delta: float) -> void:
 		_reset_hold_sec = 0.0
 		_detail_reset_bar.visible = false
 		_detail_reset_bar.value = 0.0
-		AppState.storage.clear_leaderboard(_selected_challenge.id)
+		AppState.storage.clear_leaderboard(_selected_challenge.get_score_key())
 		_refresh_detail_medals(_selected_challenge)
-		_refresh_detail_leaderboard(_selected_challenge.id, true)
+		_refresh_detail_leaderboard(_selected_challenge.get_score_key(), true)
 		_refresh_challenge_row_subtitles()
 
 
@@ -1226,7 +1226,7 @@ func _create_challenge_row(challenge: ChallengeData, matched_rom: String) -> But
 
 
 func _update_row_sub_label(sub_lbl: Label, row_medal: MedalBadge, check_overlay: TextureRect, challenge: ChallengeData, matched_rom: String) -> void:
-	var best := AppState.storage.get_top_times(challenge.id, 1)
+	var best := AppState.storage.get_top_times(challenge.get_score_key(), 1)
 	if check_overlay != null:
 		check_overlay.visible = challenge.is_valid() and not best.is_empty()
 	if not challenge.is_valid():
@@ -1320,7 +1320,7 @@ func _select_challenge_for_detail(challenge: ChallengeData, matched_rom: String,
 	_reset_hold_consumed = false
 	_detail_reset_bar.visible = false
 	_detail_reset_bar.value = 0.0
-	_refresh_detail_leaderboard(challenge.id, false)
+	_refresh_detail_leaderboard(challenge.get_score_key(), false)
 	_detail_scroll.scroll_vertical = 0
 
 
@@ -1332,7 +1332,7 @@ func _refresh_detail_medals(challenge: ChallengeData) -> void:
 		_detail_medals_row.visible = false
 		return
 
-	var best := AppState.storage.get_top_times(challenge.id, 1)
+	var best := AppState.storage.get_top_times(challenge.get_score_key(), 1)
 	var best_ms := int(best[0].get("time_ms", -1)) if not best.is_empty() else -1
 	for pair in [
 		["gold", challenge.gold_time_seconds],
@@ -1383,10 +1383,10 @@ func _set_detail_reset_hint_mode(mode: int) -> void:
 		)
 
 
-func _refresh_detail_leaderboard(challenge_id: String, just_cleared: bool) -> void:
+func _refresh_detail_leaderboard(challenge_key: String, just_cleared: bool) -> void:
 	for child in _detail_leaderboard_box.get_children():
 		child.queue_free()
-	var top_times := AppState.storage.get_top_times(challenge_id, 5)
+	var top_times := AppState.storage.get_top_times(challenge_key, 5)
 	if top_times.is_empty():
 		var none_lbl := Label.new()
 		none_lbl.text = "Scores cleared!" if just_cleared else "No times recorded yet."

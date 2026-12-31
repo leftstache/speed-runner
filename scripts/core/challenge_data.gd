@@ -31,6 +31,15 @@ func is_valid() -> bool:
 	return load_error.is_empty()
 
 
+func get_score_key() -> String:
+	var clean := file_path.strip_edges().simplify_path()
+	while clean.length() > 1 and (clean.ends_with("/") or clean.ends_with("\\")):
+		clean = clean.substr(0, clean.length() - 1)
+	if not clean.is_empty():
+		return clean
+	return id.strip_edges()
+
+
 func has_time_limit() -> bool:
 	return time_limit_seconds > 0.0
 

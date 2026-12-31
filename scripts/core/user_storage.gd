@@ -4,10 +4,12 @@ extends RefCounted
 
 const SETTINGS_PATH := "user://settings.json"
 const LEADERBOARDS_PATH := "user://leaderboards.json"
+const LEADERBOARDS_SCHEMA_VERSION := 2
 
 var _settings: Dictionary = {}
 var _leaderboards: Dictionary = {}
 var settings_path: String = SETTINGS_PATH
+var leaderboards_path: String = LEADERBOARDS_PATH
 
 
 func load_all() -> void:
@@ -212,32 +214,38 @@ func open_challenge_directory() -> Error:
 
 func _load_leaderboards() -> void:
 	_leaderboards = {}
-	if not FileAccess.file_exists(LEADERBOARDS_PATH):
+	if not FileAccess.file_exists(leaderboards_path):
 		return
-	var text := FileAccess.get_file_as_string(LEADERBOARDS_PATH)
+	var text := FileAccess.get_file_as_string(leaderboards_path)
 	var parsed: Variant = JSON.parse_string(text)
-	if parsed is Dictionary:
-		_leaderboards = parsed
+	if parsed is Dictionary \
+			and int(parsed.get("version", 0)) == LEADERBOARDS_SCHEMA_VERSION \
+			and parsed.get("challenges", null) is Dictionary:
+		_leaderboards = parsed["challenges"]
 
 
 func save_leaderboards() -> Error:
-	var file := FileAccess.open(LEADERBOARDS_PATH, FileAccess.WRITE)
+	var file := FileAccess.open(leaderboards_path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	file.store_string(JSON.stringify(_leaderboards, "\t"))
+	var payload := {
+		"version": LEADERBOARDS_SCHEMA_VERSION,
+		"challenges": _leaderboards,
+	}
+	file.store_string(JSON.stringify(payload, "\t"))
 	file.close()
 	return OK
 
 
-func clear_leaderboard(challenge_id: String) -> void:
-	if _leaderboards.has(challenge_id):
-		_leaderboards.erase(challenge_id)
+func clear_leaderboard(challenge_key: String) -> void:
+	if _leaderboards.has(challenge_key):
+		_leaderboards.erase(challenge_key)
 		save_leaderboards()
 
 
-func get_top_times(challenge_id: String, limit: int = 5) -> Array[Dictionary]:
+func get_top_times(challenge_key: String, limit: int = 5) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var entries: Variant = _leaderboards.get(challenge_id, [])
+	var entries: Variant = _leaderboards.get(challenge_key, [])
 	if not (entries is Array):
 		return out
 	var count := mini(limit, entries.size())
@@ -247,15 +255,15 @@ func get_top_times(challenge_id: String, limit: int = 5) -> Array[Dictionary]:
 	return out
 
 
-func record_time(challenge_id: String, time_ms: int) -> Dictionary:
+func record_time(challenge_key: String, time_ms: int) -> Dictionary:
 	var entries: Array = []
-	var raw: Variant = _leaderboards.get(challenge_id, [])
+	var raw: Variant = _leaderboards.get(challenge_key, [])
 	if raw is Array:
 		entries = raw.duplicate(true)
 
 	var new_entry := {
 		"time_ms": time_ms,
-		"timestamp": int(Time.get_unix_time_from_system()),
+		"achieved_at": format_utc_timestamp_now(),
 	}
 
 	var insert_idx := entries.size()
@@ -264,7 +272,7 @@ func record_time(challenge_id: String, time_ms: int) -> Dictionary:
 			insert_idx = i
 			break
 	entries.insert(insert_idx, new_entry)
-	_leaderboards[challenge_id] = entries
+	_leaderboards[challenge_key] = entries
 	save_leaderboards()
 
 	var window_start := maxi(0, insert_idx - 5)
@@ -281,6 +289,10 @@ func record_time(challenge_id: String, time_ms: int) -> Dictionary:
 		"total": entries.size(),
 		"window": window,
 	}
+
+
+static func format_utc_timestamp_now() -> String:
+	return Time.get_datetime_string_from_system(true) + "Z"
 
 
 static func format_time_ms(time_ms: int) -> String:

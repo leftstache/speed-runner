@@ -1053,7 +1053,7 @@ func _refresh_sidebar_metadata() -> void:
 			_sidebar_medals_row.remove_child(child)
 			child.queue_free()
 		if _active_challenge.has_medals():
-			var best := AppState.storage.get_top_times(_active_challenge.id, 1)
+			var best := AppState.storage.get_top_times(_active_challenge.get_score_key(), 1)
 			var best_ms := int(best[0].get("time_ms", -1)) if not best.is_empty() else -1
 			for pair in [
 				["gold", _active_challenge.gold_time_seconds],
@@ -1101,7 +1101,7 @@ func _refresh_sidebar_best_time() -> void:
 	if _active_challenge == null:
 		_cached_best_time_ms = -1
 		return
-	var top_times := AppState.storage.get_top_times(_active_challenge.id, 3)
+	var top_times := AppState.storage.get_top_times(_active_challenge.get_score_key(), 3)
 	if top_times.is_empty():
 		_cached_best_time_ms = -1
 		if _sidebar_best_label != null:
@@ -2036,7 +2036,7 @@ func _set_result_reset_hint_mode(mode: int) -> void:
 func _update_score_reset_hold(delta: float) -> void:
 	if not _result_is_win or _active_challenge == null:
 		return
-	var has_scores := not AppState.storage.get_top_times(_active_challenge.id, 1).is_empty()
+	var has_scores := not AppState.storage.get_top_times(_active_challenge.get_score_key(), 1).is_empty()
 	var holding := Input.is_action_pressed("pad_l") and Input.is_action_pressed("pad_r")
 	if not holding:
 		_score_reset_hold_sec = 0.0
@@ -2059,7 +2059,7 @@ func _update_score_reset_hold(delta: float) -> void:
 		_score_reset_hold_sec = 0.0
 		_result_reset_bar.visible = false
 		_result_reset_bar.value = 0.0
-		AppState.storage.clear_leaderboard(_active_challenge.id)
+		AppState.storage.clear_leaderboard(_active_challenge.get_score_key())
 		_refresh_sidebar_metadata()
 		for child in _result_leaderboard_box.get_children():
 			child.queue_free()
@@ -2102,7 +2102,7 @@ func _handle_challenge_win() -> void:
 		_beep_player.play()
 
 	var time_ms := int(round(_run_elapsed_sec * 1000.0))
-	var standing := AppState.storage.record_time(_active_challenge.id, time_ms)
+	var standing := AppState.storage.record_time(_active_challenge.get_score_key(), time_ms)
 	_refresh_sidebar_metadata()
 	var rank: int = int(standing.get("rank", 1))
 	var total: int = int(standing.get("total", 1))
