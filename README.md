@@ -14,9 +14,14 @@ This project should be used to play games you legally own and have acquired in l
 For example, [HomeBrew NES games](https://itch.io/c/632436/nes-homebrew-games) or creating your own
 backups using your own cartridge reader.
 
+# Prerequisites
+
+1. [git](https://git-scm.com/): for managing Challenge Collections. Technically optional, but is the most convinient way to download and update challenges.
+2. [7z](https://www.7-zip.org/): Required only for 7z archived roms. If you do not have those, then it's not required.
+
 # Installation
 
-TODO
+Download from the Releases page, run the executable file! The app will guide you through some first time configuration (configuring your ROM collection, configuring your Challenge collections).
 
 # Build
 
