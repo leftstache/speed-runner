@@ -50,6 +50,10 @@ const COUNTDOWN_STEP_SECONDS := 0.75
 const GO_FADE_SECONDS := 0.45
 const RESULT_INPUT_GRACE_MSEC := 350
 const HOLD_RESET_SECONDS := 1.5
+const CANVAS_FRAME_BORDER := 2
+const CHALLENGE_MIN_SIDEBAR_W := 200.0
+const CHALLENGE_STAGE_H_PAD := 16.0
+const FREE_STAGE_PAD := 8.0
 
 const NES_CORES := ["fceumm", "nestopia", "mesen", "quicknes"]
 const SNES_CORES := ["snes9x", "bsnes", "mesen-s"]
@@ -146,12 +150,17 @@ var _score_reset_consumed: bool = false
 var _timer_label: Label
 var _timer_caption_label: Label
 var _live_medal_badge: MedalBadge = null
+var _game_stage: Control = null
+var _game_frame: PanelContainer = null
+var _last_canvas_tex_size: Vector2i = Vector2i.ZERO
 var _challenge_play_split: HBoxContainer = null
-var _challenge_game_holder: Control = null
-var _challenge_sidebar: PanelContainer = null
+var _challenge_left_sidebar: PanelContainer = null
+var _challenge_right_sidebar: PanelContainer = null
+var _sidebar_icon_frame: PanelContainer = null
+var _sidebar_icon_rect: TextureRect = null
 var _sidebar_name_label: Label = null
 var _sidebar_desc_label: Label = null
-var _sidebar_medals_row: HBoxContainer = null
+var _sidebar_medals_row: HFlowContainer = null
 var _sidebar_best_label: Label = null
 var _sidebar_top_scores_box: VBoxContainer = null
 var _cached_best_time_ms: int = -1
@@ -232,6 +241,7 @@ func _ready() -> void:
 	screen_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	screen_rect.texture = host.get_texture()
 	screen_rect.gui_input.connect(_on_screen_rect_gui_input)
+	_build_game_stage()
 
 	back_button.focus_mode = Control.FOCUS_NONE
 	reset_button.focus_mode = Control.FOCUS_NONE
@@ -271,7 +281,7 @@ func _ready() -> void:
 		_setup_challenge_play_layout()
 		_update_timer_label()
 		if start_rom(_active_challenge.core, AppState.active_rom_path, PackedByteArray()):
-			_update_challenge_game_layout()
+			_update_emulator_canvas_size()
 			_begin_challenge_countdown()
 	elif AppState.create_mode:
 		_set_creator_tools_visible(true)
@@ -290,6 +300,13 @@ func _ready() -> void:
 			start_rom(DEFAULT_CORE, default_rom)
 		else:
 			status_label.text = "No default ROM found. Click 'Open ROM...' to load a ROM."
+	call_deferred("_update_emulator_canvas_size")
+
+
+func _exit_tree() -> void:
+	var win := get_window()
+	if win != null and win.size_changed.is_connected(_update_emulator_canvas_size):
+		win.size_changed.disconnect(_update_emulator_canvas_size)
 
 
 func _process(delta: float) -> void:
@@ -505,6 +522,8 @@ func start_rom(core_name: String, rom_path: String, initial_state: PackedByteArr
 		return false
 
 	screen_rect.texture = host.get_texture()
+	_last_canvas_tex_size = Vector2i.ZERO
+	call_deferred("_update_emulator_canvas_size")
 	_setup_audio()
 	AppState.fade_out_menu_bgm()
 	_stop_studio_hold_rewind()
@@ -575,6 +594,7 @@ func _setup_audio() -> void:
 func _on_av_info_changed() -> void:
 	if host.is_running():
 		_setup_audio()
+		call_deferred("_update_emulator_canvas_size")
 
 
 func _on_mute_toggled(toggled_on: bool) -> void:
@@ -639,6 +659,50 @@ func _build_challenge_hud() -> void:
 	screen_rect.add_child(_cheer_overlay)
 
 
+func _build_game_stage() -> void:
+	var parent := screen_rect.get_parent()
+	var idx := screen_rect.get_index()
+
+	_game_stage = Control.new()
+	_game_stage.name = "GameStage"
+	_game_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_game_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_game_stage.clip_contents = true
+	_game_stage.mouse_filter = Control.MOUSE_FILTER_PASS
+	parent.add_child(_game_stage)
+	parent.move_child(_game_stage, idx)
+
+	_game_frame = PanelContainer.new()
+	_game_frame.name = "GameCanvasFrame"
+	_game_frame.mouse_filter = Control.MOUSE_FILTER_PASS
+	var frame_style := StyleBoxFlat.new()
+	frame_style.bg_color = Color.BLACK
+	frame_style.border_color = Color("#3a4b70")
+	frame_style.set_border_width_all(CANVAS_FRAME_BORDER)
+	frame_style.set_content_margin_all(CANVAS_FRAME_BORDER)
+	_game_frame.add_theme_stylebox_override("panel", frame_style)
+	_game_stage.add_child(_game_frame)
+
+	screen_rect.reparent(_game_frame)
+	screen_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen_rect.offset_left = 0
+	screen_rect.offset_top = 0
+	screen_rect.offset_right = 0
+	screen_rect.offset_bottom = 0
+	screen_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	screen_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	screen_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	screen_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	screen_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	_game_stage.resized.connect(_update_emulator_canvas_size)
+	if not resized.is_connected(_update_emulator_canvas_size):
+		resized.connect(_update_emulator_canvas_size)
+	var win := get_window()
+	if win != null and not win.size_changed.is_connected(_update_emulator_canvas_size):
+		win.size_changed.connect(_update_emulator_canvas_size)
+
+
 func _setup_challenge_play_layout() -> void:
 	# Remove TopBar (Back, Title, etc.) and StatusBar (instructions/status) in Play Challenge mode.
 	var top_bar := reset_button.get_parent() as Control
@@ -648,74 +712,125 @@ func _setup_challenge_play_layout() -> void:
 	if status_bar != null:
 		status_bar.visible = false
 
-	var vbox := screen_rect.get_parent()
-	var screen_idx := screen_rect.get_index()
+	var vbox := _game_stage.get_parent()
+	var stage_idx := _game_stage.get_index()
 	_challenge_play_split = HBoxContainer.new()
 	_challenge_play_split.name = "ChallengePlaySplit"
 	_challenge_play_split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_challenge_play_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_challenge_play_split.add_theme_constant_override("separation", 0)
 	vbox.add_child(_challenge_play_split)
-	vbox.move_child(_challenge_play_split, screen_idx)
+	vbox.move_child(_challenge_play_split, stage_idx)
 
-	_challenge_game_holder = Control.new()
-	_challenge_game_holder.name = "GameViewportHolder"
-	_challenge_game_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_challenge_game_holder.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_challenge_game_holder.clip_contents = true
-	_challenge_play_split.add_child(_challenge_game_holder)
+	# --- Left Sidebar: Challenge Icon, Title, Description, Pause Hint ---
+	_challenge_left_sidebar = PanelContainer.new()
+	_challenge_left_sidebar.name = "ChallengeLeftSidebar"
+	_challenge_left_sidebar.custom_minimum_size = Vector2(CHALLENGE_MIN_SIDEBAR_W, 0.0)
+	_challenge_left_sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_challenge_left_sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_challenge_left_sidebar.size_flags_stretch_ratio = 1.0
+	_challenge_left_sidebar.clip_contents = true
+	var left_style := StyleBoxFlat.new()
+	left_style.bg_color = Color("#121521")
+	left_style.border_color = Color("#262e45")
+	left_style.border_width_right = 2
+	left_style.set_content_margin_all(16)
+	_challenge_left_sidebar.add_theme_stylebox_override("panel", left_style)
+	_challenge_play_split.add_child(_challenge_left_sidebar)
 
-	screen_rect.reparent(_challenge_game_holder)
-	screen_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	screen_rect.offset_left = 0
-	screen_rect.offset_top = 0
-	screen_rect.offset_right = 0
-	screen_rect.offset_bottom = 0
-	screen_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var left_vbox := VBoxContainer.new()
+	left_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_vbox.add_theme_constant_override("separation", 14)
+	_challenge_left_sidebar.add_child(left_vbox)
 
-	# Right-hand Challenge HUD sidebar
-	_challenge_sidebar = PanelContainer.new()
-	_challenge_sidebar.name = "ChallengeSidebar"
-	_challenge_sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_challenge_sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_challenge_sidebar.clip_contents = true
-	var sb_style := StyleBoxFlat.new()
-	sb_style.bg_color = Color("#121521")
-	sb_style.border_color = Color("#262e45")
-	sb_style.border_width_left = 2
-	sb_style.set_content_margin_all(20)
-	_challenge_sidebar.add_theme_stylebox_override("panel", sb_style)
-	_challenge_play_split.add_child(_challenge_sidebar)
+	# Prominent centered challenge icon frame (NWC-style left crest)
+	var icon_center := CenterContainer.new()
+	icon_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_vbox.add_child(icon_center)
 
-	var sb_vbox := VBoxContainer.new()
-	sb_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sb_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	sb_vbox.add_theme_constant_override("separation", 16)
-	_challenge_sidebar.add_child(sb_vbox)
+	_sidebar_icon_frame = PanelContainer.new()
+	_sidebar_icon_frame.name = "SidebarChallengeIconFrame"
+	var icon_style := StyleBoxFlat.new()
+	icon_style.bg_color = Color("#0b0d16")
+	icon_style.border_color = Color("#344060")
+	icon_style.set_border_width_all(2)
+	icon_style.set_corner_radius_all(10)
+	icon_style.set_content_margin_all(8)
+	_sidebar_icon_frame.add_theme_stylebox_override("panel", icon_style)
+	icon_center.add_child(_sidebar_icon_frame)
 
-	# Challenge icon + name
-	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override("separation", 10)
-	sb_vbox.add_child(title_row)
-
-	if _active_challenge != null and _active_challenge.icon_texture != null:
-		var icon_rect := TextureRect.new()
-		icon_rect.custom_minimum_size = Vector2(44, 44)
-		icon_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		icon_rect.texture = _active_challenge.icon_texture
-		title_row.add_child(icon_rect)
+	_sidebar_icon_rect = TextureRect.new()
+	_sidebar_icon_rect.name = "SidebarChallengeIcon"
+	_sidebar_icon_rect.custom_minimum_size = Vector2(112, 112)
+	_sidebar_icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_sidebar_icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_sidebar_icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_sidebar_icon_frame.add_child(_sidebar_icon_rect)
 
 	_sidebar_name_label = Label.new()
 	_sidebar_name_label.name = "SidebarChallengeName"
-	_sidebar_name_label.text = _active_challenge.name if _active_challenge != null else ""
+	_sidebar_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_sidebar_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sidebar_name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_sidebar_name_label.add_theme_font_size_override("font_size", 20)
 	_sidebar_name_label.add_theme_color_override("font_color", Color("#f2f5ff"))
-	title_row.add_child(_sidebar_name_label)
+	left_vbox.add_child(_sidebar_name_label)
+
+	left_vbox.add_child(HSeparator.new())
+
+	var desc_scroll := ScrollContainer.new()
+	desc_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	desc_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	desc_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	desc_scroll.clip_contents = true
+	left_vbox.add_child(desc_scroll)
+
+	_sidebar_desc_label = Label.new()
+	_sidebar_desc_label.name = "SidebarChallengeDescription"
+	_sidebar_desc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sidebar_desc_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sidebar_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sidebar_desc_label.add_theme_font_size_override("font_size", 14)
+	_sidebar_desc_label.modulate = Color(0.82, 0.86, 0.94)
+	desc_scroll.add_child(_sidebar_desc_label)
+
+	var sidebar_hint := ButtonIcon.build_prompt_row(
+		["@home", "Pause"],
+		17.0,
+		12,
+		Color(0.55, 0.62, 0.75),
+		BoxContainer.ALIGNMENT_CENTER
+	)
+	sidebar_hint.name = "SidebarPauseHint"
+	left_vbox.add_child(sidebar_hint)
+
+	# --- Center Column: Strictly Centered Integer-Scaled Game Stage ---
+	_game_stage.reparent(_challenge_play_split)
+	_game_stage.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_game_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+	# --- Right Sidebar: Timer, Medals, and Top Records ---
+	_challenge_right_sidebar = PanelContainer.new()
+	_challenge_right_sidebar.name = "ChallengeRightSidebar"
+	_challenge_right_sidebar.custom_minimum_size = Vector2(CHALLENGE_MIN_SIDEBAR_W, 0.0)
+	_challenge_right_sidebar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_challenge_right_sidebar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_challenge_right_sidebar.size_flags_stretch_ratio = 1.0
+	_challenge_right_sidebar.clip_contents = true
+	var right_style := StyleBoxFlat.new()
+	right_style.bg_color = Color("#121521")
+	right_style.border_color = Color("#262e45")
+	right_style.border_width_left = 2
+	right_style.set_content_margin_all(16)
+	_challenge_right_sidebar.add_theme_stylebox_override("panel", right_style)
+	_challenge_play_split.add_child(_challenge_right_sidebar)
+
+	var right_vbox := VBoxContainer.new()
+	right_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_vbox.add_theme_constant_override("separation", 14)
+	_challenge_right_sidebar.add_child(right_vbox)
 
 	# Prominent timer card
 	var timer_card := PanelContainer.new()
@@ -725,9 +840,9 @@ func _setup_challenge_play_layout() -> void:
 	tc_style.border_color = Color("#2c3550")
 	tc_style.set_border_width_all(2)
 	tc_style.set_corner_radius_all(10)
-	tc_style.set_content_margin_all(14)
+	tc_style.set_content_margin_all(12)
 	timer_card.add_theme_stylebox_override("panel", tc_style)
-	sb_vbox.add_child(timer_card)
+	right_vbox.add_child(timer_card)
 
 	var timer_vbox := VBoxContainer.new()
 	timer_vbox.add_theme_constant_override("separation", 4)
@@ -740,21 +855,20 @@ func _setup_challenge_play_layout() -> void:
 	_timer_caption_label.modulate = Color(0.58, 0.66, 0.80)
 	timer_vbox.add_child(_timer_caption_label)
 
-	# Reparent _timer_label into the prominent sidebar card alongside the live qualifying medal icon
 	var timer_row := HBoxContainer.new()
 	timer_row.name = "TimerRow"
 	timer_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	timer_row.add_theme_constant_override("separation", 10)
+	timer_row.add_theme_constant_override("separation", 8)
 	timer_vbox.add_child(timer_row)
 
-	_live_medal_badge = MedalBadge.new("", 38.0)
+	_live_medal_badge = MedalBadge.new("", 30.0)
 	_live_medal_badge.name = "LiveMedalBadge"
 	timer_row.add_child(_live_medal_badge)
 
 	_timer_label.reparent(timer_row)
 	_timer_label.visible = true
 	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_timer_label.add_theme_font_size_override("font_size", 40)
+	_timer_label.add_theme_font_size_override("font_size", 32)
 	_timer_label.add_theme_color_override("font_color", Color("#ffd166"))
 
 	_sidebar_best_label = Label.new()
@@ -765,33 +879,14 @@ func _setup_challenge_play_layout() -> void:
 	timer_vbox.add_child(_sidebar_best_label)
 	_refresh_sidebar_best_time()
 
-	_sidebar_medals_row = HBoxContainer.new()
+	_sidebar_medals_row = HFlowContainer.new()
 	_sidebar_medals_row.name = "SidebarMedalTargets"
-	_sidebar_medals_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_sidebar_medals_row.add_theme_constant_override("separation", 10)
-	sb_vbox.add_child(_sidebar_medals_row)
+	_sidebar_medals_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	_sidebar_medals_row.add_theme_constant_override("h_separation", 10)
+	_sidebar_medals_row.add_theme_constant_override("v_separation", 6)
+	right_vbox.add_child(_sidebar_medals_row)
 
-	sb_vbox.add_child(HSeparator.new())
-
-	# Scrollable description
-	var desc_scroll := ScrollContainer.new()
-	desc_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	desc_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	desc_scroll.size_flags_stretch_ratio = 0.45
-	desc_scroll.custom_minimum_size = Vector2(0, 44)
-	desc_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	desc_scroll.clip_contents = true
-	sb_vbox.add_child(desc_scroll)
-
-	_sidebar_desc_label = Label.new()
-	_sidebar_desc_label.name = "SidebarChallengeDescription"
-	_sidebar_desc_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sidebar_desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_sidebar_desc_label.add_theme_font_size_override("font_size", 15)
-	_sidebar_desc_label.modulate = Color(0.82, 0.86, 0.94)
-	desc_scroll.add_child(_sidebar_desc_label)
-
-	# Top 3 Scores card
+	# Top Records card
 	var scores_card := PanelContainer.new()
 	scores_card.name = "SidebarTopScoresCard"
 	scores_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -800,19 +895,19 @@ func _setup_challenge_play_layout() -> void:
 	scores_style.border_color = Color("#252c40")
 	scores_style.set_border_width_all(1)
 	scores_style.set_corner_radius_all(10)
-	scores_style.content_margin_left = 14
-	scores_style.content_margin_right = 14
+	scores_style.content_margin_left = 12
+	scores_style.content_margin_right = 12
 	scores_style.content_margin_top = 12
 	scores_style.content_margin_bottom = 12
 	scores_card.add_theme_stylebox_override("panel", scores_style)
-	sb_vbox.add_child(scores_card)
+	right_vbox.add_child(scores_card)
 
 	var scores_vbox := VBoxContainer.new()
 	scores_vbox.add_theme_constant_override("separation", 8)
 	scores_card.add_child(scores_vbox)
 
 	var scores_caption := Label.new()
-	scores_caption.text = "TOP SCORES"
+	scores_caption.text = "RECORDS"
 	scores_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	scores_caption.add_theme_font_size_override("font_size", 11)
 	scores_caption.modulate = Color(0.58, 0.66, 0.80)
@@ -825,30 +920,22 @@ func _setup_challenge_play_layout() -> void:
 
 	var bottom_spacer := Control.new()
 	bottom_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bottom_spacer.size_flags_stretch_ratio = 0.55
 	bottom_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sb_vbox.add_child(bottom_spacer)
-
-	var sidebar_hint := ButtonIcon.build_prompt_row(
-		["@home", "Pause"],
-		17.0,
-		12,
-		Color(0.55, 0.62, 0.75),
-		BoxContainer.ALIGNMENT_CENTER
-	)
-	sidebar_hint.name = "SidebarPauseHint"
-	sb_vbox.add_child(sidebar_hint)
+	right_vbox.add_child(bottom_spacer)
 
 	_refresh_sidebar_metadata()
 
-	if not resized.is_connected(_update_challenge_game_layout):
-		resized.connect(_update_challenge_game_layout)
-	call_deferred("_update_challenge_game_layout")
+	_challenge_play_split.resized.connect(_update_emulator_canvas_size)
+	call_deferred("_update_emulator_canvas_size")
 
 
 func _refresh_sidebar_metadata() -> void:
 	if _active_challenge == null:
 		return
+	if _sidebar_icon_rect != null and _sidebar_icon_frame != null:
+		var icon_tex := _active_challenge.icon_texture if _active_challenge.icon_texture != null else _active_challenge.banner_texture
+		_sidebar_icon_rect.texture = icon_tex
+		_sidebar_icon_frame.visible = (icon_tex != null)
 	if _sidebar_name_label != null:
 		_sidebar_name_label.text = _active_challenge.name
 	if _sidebar_desc_label != null:
@@ -937,8 +1024,8 @@ func _refresh_sidebar_top_scores(top_times: Array) -> void:
 		_sidebar_top_scores_box.add_child(empty_lbl)
 		return
 
-	const RANK_FONT_SIZES := [24, 19, 15]
-	const RANK_MEDAL_SIZES := [26.0, 22.0, 18.0]
+	const RANK_FONT_SIZES := [22, 18, 15]
+	const RANK_MEDAL_SIZES := [24.0, 20.0, 16.0]
 	const RANK_COLORS := [Color("#ffd166"), Color("#e2e8f5"), Color("#a6b2c8")]
 
 	var count := mini(3, top_times.size())
@@ -973,23 +1060,113 @@ func _refresh_sidebar_top_scores(top_times: Array) -> void:
 		_sidebar_top_scores_box.add_child(row)
 
 
-func _update_challenge_game_layout() -> void:
-	if _challenge_game_holder == null or _challenge_play_split == null:
-		return
-	var vp_size := get_viewport_rect().size
-	var split_w := _challenge_play_split.size.x if _challenge_play_split.size.x > 100.0 else vp_size.x
-	var split_h := _challenge_play_split.size.y if _challenge_play_split.size.y > 100.0 else vp_size.y
-	var aspect := 4.0 / 3.0
+static func compute_integer_canvas_size(
+	avail_logical: Vector2,
+	native_size: Vector2i,
+	pixel_scale: Vector2,
+	host_aspect: float = 0.0
+) -> Dictionary:
+	var sx := pixel_scale.x if pixel_scale.x > 0.01 else 1.0
+	var sy := pixel_scale.y if pixel_scale.y > 0.01 else 1.0
+	var nw := maxi(1, native_size.x)
+	var nh := maxi(1, native_size.y)
+	var avail_px_w := maxf(1.0, avail_logical.x * sx)
+	var avail_px_h := maxf(1.0, avail_logical.y * sy)
+
+	# Preserve aspect ratio in SNES hi-res modes (e.g. 512x224) where horizontal pixels
+	# are half-width relative to standard 256x224 output.
+	var y_mult := 1
+	if nw >= 480 and nh <= 256 and (float(nw) / float(nh)) > 1.8 and (host_aspect <= 0.0 or host_aspect < 1.6):
+		y_mult = 2
+
+	var unit_w := nw
+	var unit_h := nh * y_mult
+	var scale_int := mini(int(floor(avail_px_w / float(unit_w))), int(floor(avail_px_h / float(unit_h))))
+
+	var target_px: Vector2
+	if scale_int >= 1:
+		target_px = Vector2(float(unit_w * scale_int), float(unit_h * scale_int))
+	else:
+		var fit := minf(avail_px_w / float(unit_w), avail_px_h / float(unit_h))
+		target_px = Vector2(maxf(1.0, float(unit_w) * fit), maxf(1.0, float(unit_h) * fit))
+
+	return {
+		"logical_size": Vector2(target_px.x / sx, target_px.y / sy),
+		"physical_size": target_px,
+		"scale_int": scale_int,
+		"y_mult": y_mult,
+	}
+
+
+func _get_native_canvas_size() -> Vector2i:
 	var tex := screen_rect.texture
 	if tex != null and tex.get_width() > 1 and tex.get_height() > 1:
-		aspect = float(tex.get_width()) / float(tex.get_height())
-	elif host != null and host.is_running():
-		aspect = host.get_aspect_ratio()
-	if aspect < 0.5 or aspect > 2.5:
-		aspect = 4.0 / 3.0
-	var max_game_w := maxf(240.0, split_w - 280.0)
-	var ideal_game_w := minf(split_h * aspect, max_game_w)
-	_challenge_game_holder.custom_minimum_size = Vector2(ideal_game_w, 0.0)
+		return Vector2i(tex.get_width(), tex.get_height())
+	if _is_gb_core(_current_core_name):
+		return Vector2i(160, 144)
+	if _is_snes_core(_current_core_name):
+		return Vector2i(256, 224)
+	return Vector2i(256, 240)
+
+
+func _get_viewport_pixel_scale() -> Vector2:
+	if DisplayServer.get_name() == "headless":
+		return Vector2.ONE
+	var win := get_window()
+	if win != null and (win.size.x < 100 or win.size.y < 100):
+		return Vector2.ONE
+	var vp := get_viewport()
+	if vp != null:
+		var s := vp.get_stretch_transform().get_scale()
+		if s.x > 0.2 and s.y > 0.2:
+			return s
+	return Vector2.ONE
+
+
+func _update_emulator_canvas_size() -> void:
+	if _game_stage == null or _game_frame == null:
+		return
+	var pixel_scale := _get_viewport_pixel_scale()
+	var native_size := _get_native_canvas_size()
+	var host_aspect := host.get_aspect_ratio() if (host != null and host.is_running()) else 0.0
+	var border_total := float(CANVAS_FRAME_BORDER * 2)
+
+	if _challenge_play_split != null:
+		var vp_size := get_viewport_rect().size
+		var split_w := _challenge_play_split.size.x if _challenge_play_split.size.x > 100.0 else vp_size.x
+		var split_h := _challenge_play_split.size.y if _challenge_play_split.size.y > 100.0 else vp_size.y
+		var avail := Vector2(
+			maxf(64.0, split_w - 2.0 * CHALLENGE_MIN_SIDEBAR_W - 2.0 * CHALLENGE_STAGE_H_PAD - border_total),
+			maxf(64.0, split_h - border_total)
+		)
+		var res := compute_integer_canvas_size(avail, native_size, pixel_scale, host_aspect)
+		var logical_canvas: Vector2 = res["logical_size"]
+		var frame_size := logical_canvas + Vector2(border_total, border_total)
+		var target_stage_w := frame_size.x + 2.0 * CHALLENGE_STAGE_H_PAD
+		if absf(_game_stage.custom_minimum_size.x - target_stage_w) > 0.5:
+			_game_stage.custom_minimum_size = Vector2(target_stage_w, 0.0)
+
+		var actual_stage_w := _game_stage.size.x if _game_stage.size.x >= frame_size.x else target_stage_w
+		var actual_stage_h := _game_stage.size.y if _game_stage.size.y > 10.0 else split_h
+		var fx := roundf(((actual_stage_w - frame_size.x) * 0.5) * pixel_scale.x) / pixel_scale.x
+		var fy := roundf(((actual_stage_h - frame_size.y) * 0.5) * pixel_scale.y) / pixel_scale.y
+		_game_frame.position = Vector2(fx, fy)
+		_game_frame.size = frame_size
+	else:
+		var stage_size := _game_stage.size
+		if stage_size.x <= 10.0 or stage_size.y <= 10.0:
+			stage_size = get_viewport_rect().size
+		var avail := Vector2(
+			maxf(64.0, stage_size.x - 2.0 * FREE_STAGE_PAD - border_total),
+			maxf(64.0, stage_size.y - 2.0 * FREE_STAGE_PAD - border_total)
+		)
+		var res := compute_integer_canvas_size(avail, native_size, pixel_scale, host_aspect)
+		var logical_canvas: Vector2 = res["logical_size"]
+		var frame_size := logical_canvas + Vector2(border_total, border_total)
+		var fx := roundf(((stage_size.x - frame_size.x) * 0.5) * pixel_scale.x) / pixel_scale.x
+		var fy := roundf(((stage_size.y - frame_size.y) * 0.5) * pixel_scale.y) / pixel_scale.y
+		_game_frame.position = Vector2(fx, fy)
+		_game_frame.size = frame_size
 
 
 func _build_countdown_audio() -> void:
@@ -2347,8 +2524,12 @@ func _show_notice(message: String, duration_msec: int = 2500) -> void:
 
 func _on_frame_completed() -> void:
 	_frame_count += 1
-	if _frame_count == 1 and _challenge_game_holder != null:
-		_update_challenge_game_layout()
+	var tex := screen_rect.texture
+	if tex != null:
+		var tsize := Vector2i(tex.get_width(), tex.get_height())
+		if tsize.x > 1 and tsize.y > 1 and tsize != _last_canvas_tex_size:
+			_last_canvas_tex_size = tsize
+			_update_emulator_canvas_size()
 	if _active_challenge != null and _run_active and _rule_engine != null and not _in_countdown and not _result_showing and not _rewinding:
 		var eval_res := _rule_engine.evaluate(Callable(host, "read_ram_u8"), _run_elapsed_sec)
 		var cheers: Variant = eval_res.get("cheers", [])
@@ -2483,19 +2664,19 @@ func _set_creator_tools_visible(show_tools: bool) -> void:
 
 
 func _attach_creator_panel() -> void:
-	var vbox := screen_rect.get_parent()
-	var screen_idx := screen_rect.get_index()
+	var vbox := _game_stage.get_parent()
+	var stage_idx := _game_stage.get_index()
 	var split := HBoxContainer.new()
 	split.name = "CreatorContentSplit"
 	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	split.add_theme_constant_override("separation", 8)
 	vbox.add_child(split)
-	vbox.move_child(split, screen_idx)
+	vbox.move_child(split, stage_idx)
 
-	screen_rect.reparent(split)
-	screen_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	screen_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_game_stage.reparent(split)
+	_game_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_game_stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 	_creator_panel = CreatorPanel.new()
 	_creator_panel.name = "CreatorPanel"
