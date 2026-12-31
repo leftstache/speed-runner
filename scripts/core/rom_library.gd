@@ -3,8 +3,10 @@ extends RefCounted
 
 
 const CACHE_PATH := "user://rom_sha_cache.json"
+const EXTRACTED_ROMS_DIR := "user://extracted_roms"
 const HASH_CHUNK_SIZE := 65536
-const MAX_ROM_BYTES := 67108864 # 64 MB
+const MAX_ROM_BYTES := 67108864 # 64 MB per ROM
+const MAX_ARCHIVE_BYTES := 536870912 # 512 MB per archive
 const PROGRESS_INTERVAL_MSEC := 60
 
 const ROM_EXTENSIONS := [
@@ -14,16 +16,25 @@ const ROM_EXTENSIONS := [
 	"bin", "rom",
 ]
 
-# path -> { "sha256": String, "size": int, "mtime": int }
+const ARCHIVE_EXTENSIONS := [
+	"zip",
+	"7z",
+]
+
+# path ->
+#   loose ROM: { "sha256": String, "size": int, "mtime": int }
+#   archive:   { "is_archive": true, "size": int, "mtime": int, "entries": { entry_name: { "sha256": String, "size": int } } }
 var _path_cache: Dictionary = {}
-# sha256 (lowercase) -> absolute file path
+# sha256 (lowercase) -> absolute file path OR "archive_path#entry_name"
 var _sha_to_path: Dictionary = {}
+var _rom_count: int = 0
 var cache_path: String = CACHE_PATH
 
 
 func load_cache() -> void:
 	_path_cache = {}
 	_sha_to_path = {}
+	_rom_count = 0
 	if not FileAccess.file_exists(cache_path):
 		return
 	var text := FileAccess.get_file_as_string(cache_path)
@@ -66,14 +77,17 @@ static func scan_directories_into_snapshot(
 		if clean.is_empty() or not DirAccess.dir_exists_absolute(clean):
 			continue
 		scanned_dirs += 1
-		var files := _collect_rom_files_recursive(clean)
+		var files := _collect_scannable_files_recursive(clean)
 		for f in files:
 			all_files.append(f)
 
 	var total_files := all_files.size()
 	var hashed_now := 0
 	var cached_hits := 0
+	var cache_mutated := false
 	var last_progress_msec := Time.get_ticks_msec()
+	var seven_zip_checked := false
+	var seven_zip_bin := ""
 
 	if progress_cb.is_valid():
 		progress_cb.call(0, total_files, 0)
@@ -83,25 +97,62 @@ static func scan_directories_into_snapshot(
 		seen_paths[file_path] = true
 
 		var size := _get_file_size(file_path)
-		if size <= 0 or size > MAX_ROM_BYTES:
+		if size <= 0:
 			continue
 		var mtime := FileAccess.get_modified_time(file_path)
-
 		var cached: Variant = working_cache.get(file_path, null)
-		if cached is Dictionary \
-				and int(cached.get("size", -1)) == size \
-				and int(cached.get("mtime", -1)) == mtime \
-				and not str(cached.get("sha256", "")).is_empty():
-			cached_hits += 1
+
+		if is_archive_filename(file_path):
+			if size > MAX_ARCHIVE_BYTES:
+				continue
+			if cached is Dictionary \
+					and bool(cached.get("is_archive", false)) \
+					and int(cached.get("size", -1)) == size \
+					and int(cached.get("mtime", -1)) == mtime \
+					and cached.get("entries", null) is Dictionary:
+				cached_hits += (cached["entries"] as Dictionary).size()
+			else:
+				var ext := file_path.get_extension().to_lower()
+				var entries: Dictionary = {}
+				var scanned_ok := false
+				if ext == "zip":
+					entries = _scan_zip_archive(file_path)
+					scanned_ok = true
+				elif ext == "7z":
+					if not seven_zip_checked:
+						seven_zip_bin = find_7z_binary()
+						seven_zip_checked = true
+					if not seven_zip_bin.is_empty():
+						entries = _scan_7z_archive(file_path, seven_zip_bin, i)
+						scanned_ok = true
+				if scanned_ok:
+					working_cache[file_path] = {
+						"is_archive": true,
+						"size": size,
+						"mtime": mtime,
+						"entries": entries,
+					}
+					hashed_now += entries.size()
+					cache_mutated = true
 		else:
-			var sha := compute_file_sha256(file_path)
-			if not sha.is_empty():
-				working_cache[file_path] = {
-					"sha256": sha,
-					"size": size,
-					"mtime": mtime,
-				}
-				hashed_now += 1
+			if size > MAX_ROM_BYTES:
+				continue
+			if cached is Dictionary \
+					and not bool(cached.get("is_archive", false)) \
+					and int(cached.get("size", -1)) == size \
+					and int(cached.get("mtime", -1)) == mtime \
+					and not str(cached.get("sha256", "")).is_empty():
+				cached_hits += 1
+			else:
+				var sha := compute_file_sha256(file_path)
+				if not sha.is_empty():
+					working_cache[file_path] = {
+						"sha256": sha,
+						"size": size,
+						"mtime": mtime,
+					}
+					hashed_now += 1
+					cache_mutated = true
 
 		if progress_cb.is_valid():
 			var now := Time.get_ticks_msec()
@@ -120,12 +171,13 @@ static func scan_directories_into_snapshot(
 	if progress_cb.is_valid():
 		progress_cb.call(total_files, total_files, hashed_now)
 
-	var changed := (hashed_now > 0) or (not stale_keys.is_empty())
+	var total_roms := _count_roms_in_cache(working_cache)
+	var changed := cache_mutated or (not stale_keys.is_empty())
 	return {
 		"path_cache": working_cache,
 		"changed": changed,
 		"summary": {
-			"total_roms": working_cache.size(),
+			"total_roms": total_roms,
 			"hashed_now": hashed_now,
 			"cached_hits": cached_hits,
 			"pruned_count": stale_keys.size(),
@@ -152,13 +204,13 @@ func find_rom_by_sha256(sha256: String) -> String:
 	if key.is_empty():
 		return ""
 	var found := str(_sha_to_path.get(key, ""))
-	if not found.is_empty() and FileAccess.file_exists(found):
+	if not found.is_empty() and rom_exists(found):
 		return found
 	return ""
 
 
 func get_rom_count() -> int:
-	return _path_cache.size()
+	return _rom_count
 
 
 func get_all_roms() -> Array[Dictionary]:
@@ -168,15 +220,43 @@ func get_all_roms() -> Array[Dictionary]:
 		var entry: Variant = _path_cache[path_key]
 		if not (entry is Dictionary):
 			continue
-		var filename := file_path.get_file()
-		out.append({
-			"path": file_path,
-			"filename": filename,
-			"system": infer_system_label(filename),
-			"core": CoreResolver.infer_core_for_rom(file_path),
-			"size": int(entry.get("size", 0)),
-			"sha256": str(entry.get("sha256", "")).to_lower(),
-		})
+		if bool(entry.get("is_archive", false)):
+			var entries: Variant = entry.get("entries", null)
+			if not (entries is Dictionary):
+				continue
+			var archive_name := file_path.get_file()
+			for inner_key in (entries as Dictionary).keys():
+				var entry_name := str(inner_key)
+				var inner: Variant = (entries as Dictionary)[inner_key]
+				if not (inner is Dictionary):
+					continue
+				var filename := entry_name.get_file()
+				out.append({
+					"path": "%s#%s" % [file_path, entry_name],
+					"archive_path": file_path,
+					"archive_name": archive_name,
+					"entry_name": entry_name,
+					"is_archive": true,
+					"filename": filename,
+					"system": infer_system_label(filename),
+					"core": CoreResolver.infer_core_for_rom(filename),
+					"size": int(inner.get("size", 0)),
+					"sha256": str(inner.get("sha256", "")).to_lower(),
+				})
+		else:
+			var filename := file_path.get_file()
+			out.append({
+				"path": file_path,
+				"archive_path": "",
+				"archive_name": "",
+				"entry_name": "",
+				"is_archive": false,
+				"filename": filename,
+				"system": infer_system_label(filename),
+				"core": CoreResolver.infer_core_for_rom(file_path),
+				"size": int(entry.get("size", 0)),
+				"sha256": str(entry.get("sha256", "")).to_lower(),
+			})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var sa := str(a["system"])
 		var sb := str(b["system"])
@@ -185,6 +265,117 @@ func get_all_roms() -> Array[Dictionary]:
 		return str(a["filename"]).to_lower() < str(b["filename"]).to_lower()
 	)
 	return out
+
+
+static func parse_rom_path(rom_path: String) -> Dictionary:
+	var low := rom_path.to_lower()
+	for raw_ext in ARCHIVE_EXTENSIONS:
+		var ext := str(raw_ext)
+		var marker := ".%s#" % ext
+		var idx := low.find(marker)
+		if idx >= 0:
+			var split_at := idx + ext.length() + 1
+			var archive_path := rom_path.substr(0, split_at)
+			var entry_name := rom_path.substr(split_at + 1)
+			return {
+				"is_archive": true,
+				"archive_path": archive_path,
+				"archive_ext": ext,
+				"entry_name": entry_name,
+				"display_filename": entry_name.get_file(),
+			}
+	return {
+		"is_archive": false,
+		"archive_path": "",
+		"archive_ext": "",
+		"entry_name": "",
+		"display_filename": rom_path.get_file(),
+	}
+
+
+static func is_archive_rom_path(rom_path: String) -> bool:
+	return bool(parse_rom_path(rom_path)["is_archive"])
+
+
+static func get_rom_display_name(rom_path: String) -> String:
+	return str(parse_rom_path(rom_path)["display_filename"])
+
+
+static func rom_exists(rom_path: String) -> bool:
+	var parsed := parse_rom_path(rom_path)
+	if bool(parsed["is_archive"]):
+		return FileAccess.file_exists(str(parsed["archive_path"]))
+	return FileAccess.file_exists(rom_path)
+
+
+static func materialize_rom(rom_path: String) -> String:
+	var parsed := parse_rom_path(rom_path)
+	if not bool(parsed["is_archive"]):
+		return rom_path
+
+	var archive_path: String = str(parsed["archive_path"])
+	var archive_ext: String = str(parsed["archive_ext"])
+	var entry_name: String = str(parsed["entry_name"])
+	var display_name: String = str(parsed["display_filename"])
+
+	if archive_path.is_empty() or entry_name.is_empty() or display_name.is_empty():
+		return ""
+	if not FileAccess.file_exists(archive_path) or not _is_safe_archive_entry(entry_name):
+		return ""
+
+	var key := compute_bytes_sha256(("%s#%s" % [archive_path, entry_name]).to_utf8_buffer()).left(16)
+	var dest_dir := ProjectSettings.globalize_path(EXTRACTED_ROMS_DIR).path_join(key)
+	var dest_path := dest_dir.path_join(display_name)
+	var archive_mtime := FileAccess.get_modified_time(archive_path)
+
+	if FileAccess.file_exists(dest_path) \
+			and FileAccess.get_size(dest_path) > 0 \
+			and FileAccess.get_modified_time(dest_path) >= archive_mtime:
+		return dest_path
+
+	if DirAccess.make_dir_recursive_absolute(dest_dir) != OK:
+		return ""
+
+	if archive_ext == "zip":
+		var zr := ZIPReader.new()
+		if zr.open(archive_path) != OK:
+			return ""
+		var data := zr.read_file(entry_name)
+		zr.close()
+		if data.is_empty():
+			return ""
+		var out_f := FileAccess.open(dest_path, FileAccess.WRITE)
+		if out_f == null:
+			return ""
+		out_f.store_buffer(data)
+		out_f.close()
+		return dest_path if FileAccess.file_exists(dest_path) else ""
+
+	if archive_ext == "7z":
+		var bin := find_7z_binary()
+		if bin.is_empty():
+			return ""
+		var args := PackedStringArray([
+			"e", "-y", "-bd", "-p", "-spd",
+			"-o" + dest_dir,
+			archive_path,
+			"--",
+			entry_name,
+		])
+		var output: Array = []
+		var rc := OS.execute(bin, args, output, true)
+		if rc == 0 and FileAccess.file_exists(dest_path) and FileAccess.get_size(dest_path) > 0:
+			return dest_path
+		return ""
+
+	return ""
+
+
+static func compute_rom_sha256(rom_path: String) -> String:
+	var playable := materialize_rom(rom_path)
+	if playable.is_empty() or not FileAccess.file_exists(playable):
+		return ""
+	return compute_file_sha256(playable)
 
 
 static func infer_system_label(filename: String) -> String:
@@ -213,15 +404,55 @@ static func format_bytes(byte_count: int) -> String:
 
 func _rebuild_sha_index() -> void:
 	_sha_to_path.clear()
+	_rom_count = 0
+
+	# Pass 1: prefer loose uncompressed ROMs on disk over archived copies with identical SHA-256.
 	for path_key in _path_cache.keys():
 		var entry: Variant = _path_cache[path_key]
-		if entry is Dictionary:
-			var sha := str(entry.get("sha256", "")).to_lower()
-			if not sha.is_empty() and not _sha_to_path.has(sha):
+		if not (entry is Dictionary) or bool(entry.get("is_archive", false)):
+			continue
+		var sha := str(entry.get("sha256", "")).to_lower()
+		if not sha.is_empty():
+			_rom_count += 1
+			if not _sha_to_path.has(sha):
 				_sha_to_path[sha] = str(path_key)
 
+	# Pass 2: index ROM entries inside .zip / .7z archives.
+	for path_key in _path_cache.keys():
+		var entry: Variant = _path_cache[path_key]
+		if not (entry is Dictionary) or not bool(entry.get("is_archive", false)):
+			continue
+		var entries: Variant = entry.get("entries", null)
+		if not (entries is Dictionary):
+			continue
+		var archive_path := str(path_key)
+		for inner_key in (entries as Dictionary).keys():
+			var inner: Variant = (entries as Dictionary)[inner_key]
+			if not (inner is Dictionary):
+				continue
+			var sha := str(inner.get("sha256", "")).to_lower()
+			if not sha.is_empty():
+				_rom_count += 1
+				if not _sha_to_path.has(sha):
+					_sha_to_path[sha] = "%s#%s" % [archive_path, str(inner_key)]
 
-static func _collect_rom_files_recursive(root_dir: String) -> PackedStringArray:
+
+static func _count_roms_in_cache(cache_dict: Dictionary) -> int:
+	var count := 0
+	for path_key in cache_dict.keys():
+		var entry: Variant = cache_dict[path_key]
+		if not (entry is Dictionary):
+			continue
+		if bool(entry.get("is_archive", false)):
+			var entries: Variant = entry.get("entries", null)
+			if entries is Dictionary:
+				count += (entries as Dictionary).size()
+		elif not str(entry.get("sha256", "")).is_empty():
+			count += 1
+	return count
+
+
+static func _collect_scannable_files_recursive(root_dir: String) -> PackedStringArray:
 	var found: PackedStringArray = []
 	var queue: Array[String] = [root_dir]
 	while not queue.is_empty():
@@ -239,7 +470,7 @@ static func _collect_rom_files_recursive(root_dir: String) -> PackedStringArray:
 			var full_path := current.path_join(entry)
 			if dir.current_is_dir():
 				queue.append(full_path)
-			elif _is_rom_filename(entry):
+			elif _is_rom_filename(entry) or is_archive_filename(entry):
 				found.append(full_path)
 		dir.list_dir_end()
 	return found
@@ -250,8 +481,210 @@ static func _is_rom_filename(filename: String) -> bool:
 	return ROM_EXTENSIONS.has(ext)
 
 
+static func is_archive_filename(filename: String) -> bool:
+	var ext := filename.get_extension().to_lower()
+	return ARCHIVE_EXTENSIONS.has(ext)
+
+
+static func _is_safe_archive_entry(entry_name: String) -> bool:
+	if entry_name.is_empty():
+		return false
+	if entry_name.begins_with("/") or entry_name.begins_with("\\"):
+		return false
+	if entry_name.length() >= 2 and entry_name[1] == ":":
+		return false
+	var normalized := entry_name.replace("\\", "/")
+	for part in normalized.split("/"):
+		if part == "..":
+			return false
+	return true
+
+
+static func _scan_zip_archive(archive_path: String) -> Dictionary:
+	var entries: Dictionary = {}
+	var zr := ZIPReader.new()
+	if zr.open(archive_path) != OK:
+		return entries
+	var files := zr.get_files()
+	for entry_name in files:
+		if entry_name.ends_with("/") or entry_name.ends_with("\\"):
+			continue
+		if not _is_safe_archive_entry(entry_name):
+			continue
+		var fname := entry_name.get_file()
+		if not _is_rom_filename(fname):
+			continue
+		var data := zr.read_file(entry_name)
+		if data.is_empty() or data.size() > MAX_ROM_BYTES:
+			continue
+		var sha := compute_bytes_sha256(data)
+		if not sha.is_empty():
+			entries[entry_name] = {
+				"sha256": sha,
+				"size": data.size(),
+			}
+	zr.close()
+	return entries
+
+
+static func find_7z_binary() -> String:
+	var candidates: PackedStringArray = ["7z", "7zz", "7za"]
+	if OS.get_name() == "Windows":
+		candidates = PackedStringArray([
+			"7z.exe",
+			"C:/Program Files/7-Zip/7z.exe",
+			"C:/Program Files (x86)/7-Zip/7z.exe",
+		])
+	for bin in candidates:
+		var out: Array = []
+		var rc := OS.execute(bin, PackedStringArray(["i"]), out, true)
+		if rc == 0:
+			return bin
+	return ""
+
+
+static func _list_7z_rom_entries(archive_path: String, seven_zip_bin: String) -> Array[Dictionary]:
+	var out: Array = []
+	var rc := OS.execute(
+		seven_zip_bin,
+		PackedStringArray(["l", "-slt", "-ba", "-p", archive_path]),
+		out,
+		true
+	)
+	if rc != 0 or out.is_empty():
+		return []
+
+	var text := str(out[0]).replace("\r\n", "\n").replace("\r", "\n")
+	var results: Array[Dictionary] = []
+	var cur_path := ""
+	var cur_size := -1
+	var cur_folder := false
+	var cur_encrypted := false
+
+	var lines := text.split("\n")
+	lines.append("")
+	for raw_line in lines:
+		var line := raw_line.strip_edges()
+		if line.is_empty():
+			if not cur_path.is_empty() and not cur_folder and not cur_encrypted:
+				if _is_safe_archive_entry(cur_path) \
+						and _is_rom_filename(cur_path.get_file()) \
+						and cur_size > 0 \
+						and cur_size <= MAX_ROM_BYTES:
+					results.append({ "path": cur_path, "size": cur_size })
+			cur_path = ""
+			cur_size = -1
+			cur_folder = false
+			cur_encrypted = false
+			continue
+		if line.begins_with("Path = "):
+			cur_path = line.substr(7)
+		elif line.begins_with("Size = "):
+			var sz_str := line.substr(7).strip_edges()
+			if sz_str.is_valid_int():
+				cur_size = int(sz_str)
+		elif line.begins_with("Folder = "):
+			cur_folder = (line.substr(9).strip_edges() == "+")
+		elif line.begins_with("Attributes = "):
+			var attrs := line.substr(13).strip_edges()
+			if attrs.begins_with("D"):
+				cur_folder = true
+		elif line.begins_with("Encrypted = "):
+			cur_encrypted = (line.substr(12).strip_edges() == "+")
+	return results
+
+
+static func _scan_7z_archive(archive_path: String, seven_zip_bin: String, seq: int = 0) -> Dictionary:
+	var entries: Dictionary = {}
+	var rom_items := _list_7z_rom_entries(archive_path, seven_zip_bin)
+	if rom_items.is_empty():
+		return entries
+
+	# Extract all matching ROM entries in a single pass (critical for solid .7z archives).
+	var temp_root := OS.get_cache_dir().path_join("speed_runner_7z_%d_%d_%d" % [
+		OS.get_process_id(),
+		Time.get_ticks_usec(),
+		seq,
+	])
+	if DirAccess.make_dir_recursive_absolute(temp_root) != OK:
+		return entries
+
+	var list_file := temp_root.path_join(".extract_list.txt")
+	var lf := FileAccess.open(list_file, FileAccess.WRITE)
+	if lf == null:
+		_remove_dir_recursive(temp_root)
+		return entries
+	for item in rom_items:
+		lf.store_line(str(item["path"]))
+	lf.close()
+
+	var extract_dir := temp_root.path_join("out")
+	DirAccess.make_dir_recursive_absolute(extract_dir)
+	var out: Array = []
+	var rc := OS.execute(
+		seven_zip_bin,
+		PackedStringArray([
+			"x", "-y", "-bd", "-p", "-spd", "-scsUTF-8",
+			"-o" + extract_dir,
+			archive_path,
+			"@" + list_file,
+		]),
+		out,
+		true
+	)
+
+	if rc == 0:
+		for item in rom_items:
+			var rel_path := str(item["path"])
+			var extracted := extract_dir.path_join(rel_path.replace("\\", "/"))
+			if not FileAccess.file_exists(extracted):
+				continue
+			var sz := _get_file_size(extracted)
+			if sz <= 0 or sz > MAX_ROM_BYTES:
+				continue
+			var sha := compute_file_sha256(extracted)
+			if not sha.is_empty():
+				entries[rel_path] = {
+					"sha256": sha,
+					"size": sz,
+				}
+
+	_remove_dir_recursive(temp_root)
+	return entries
+
+
+static func _remove_dir_recursive(dir_path: String) -> void:
+	var d := DirAccess.open(dir_path)
+	if d == null:
+		return
+	d.list_dir_begin()
+	while true:
+		var name := d.get_next()
+		if name.is_empty():
+			break
+		if name == "." or name == "..":
+			continue
+		var full := dir_path.path_join(name)
+		if d.current_is_dir():
+			_remove_dir_recursive(full)
+		else:
+			DirAccess.remove_absolute(full)
+	d.list_dir_end()
+	DirAccess.remove_absolute(dir_path)
+
+
 static func _get_file_size(file_path: String) -> int:
 	return FileAccess.get_size(file_path)
+
+
+static func compute_bytes_sha256(data: PackedByteArray) -> String:
+	if data.is_empty():
+		return ""
+	var ctx := HashingContext.new()
+	if ctx.start(HashingContext.HASH_SHA256) != OK:
+		return ""
+	ctx.update(data)
+	return ctx.finish().hex_encode().to_lower()
 
 
 static func compute_file_sha256(file_path: String) -> String:

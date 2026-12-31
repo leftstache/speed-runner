@@ -152,7 +152,7 @@ func bind_host(p_host: LibretroHost) -> void:
 func set_loaded_rom(core_name: String, rom_path: String) -> void:
 	_core_name = core_name.strip_edges().to_lower()
 	_rom_path = rom_path
-	_rom_sha256 = RomLibrary.compute_file_sha256(rom_path) if FileAccess.file_exists(rom_path) else ""
+	_rom_sha256 = RomLibrary.compute_rom_sha256(rom_path)
 	_captured_state = PackedByteArray()
 	_captured_icon = null
 	_captured_banner = null
@@ -163,7 +163,7 @@ func set_loaded_rom(core_name: String, rom_path: String) -> void:
 		_rom_info_label.text = "No ROM loaded yet."
 	else:
 		_rom_info_label.text = "ROM: %s [%s]\nSHA-256: %s" % [
-			_rom_path.get_file(),
+			RomLibrary.get_rom_display_name(_rom_path),
 			_core_name,
 			_rom_sha256.left(16) + "..." if _rom_sha256.length() > 16 else _rom_sha256,
 		]
@@ -1263,7 +1263,7 @@ func build_challenge_data() -> ChallengeData:
 	ch.id = ChallengeExporter.slugify(ch.name)
 	ch.details = _details_edit.text.strip_edges()
 	ch.core = _core_name
-	ch.rom_description = _rom_path.get_file()
+	ch.rom_description = RomLibrary.get_rom_display_name(_rom_path)
 	ch.rom_sha256 = _rom_sha256
 	ch.starting_state = _captured_state
 

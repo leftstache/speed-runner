@@ -337,8 +337,9 @@ func _populate_rom_list() -> void:
 		var sys := str(rom["system"])
 		var sha := str(rom["sha256"])
 		var full_path := str(rom["path"])
+		var archive_name := str(rom.get("archive_name", ""))
 		if not query.is_empty():
-			if not (fname.to_lower().contains(query) or sys.to_lower().contains(query) or sha.contains(query)):
+			if not (fname.to_lower().contains(query) or sys.to_lower().contains(query) or sha.contains(query) or archive_name.to_lower().contains(query)):
 				continue
 
 		matched += 1
@@ -366,7 +367,10 @@ func _populate_rom_list() -> void:
 		info.add_child(name_lbl)
 
 		var path_lbl := Label.new()
-		path_lbl.text = full_path
+		if bool(rom.get("is_archive", false)):
+			path_lbl.text = "%s  →  %s" % [str(rom.get("archive_path", "")), str(rom.get("entry_name", fname))]
+		else:
+			path_lbl.text = full_path
 		path_lbl.add_theme_font_size_override("font_size", 11)
 		path_lbl.modulate = Color(0.62, 0.67, 0.76)
 		info.add_child(path_lbl)

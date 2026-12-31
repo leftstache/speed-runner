@@ -549,7 +549,13 @@ func start_rom(core_name: String, rom_path: String, initial_state: PackedByteArr
 		push_error(status_label.text)
 		return false
 
-	var rom_err := host.load_rom(rom_path)
+	var playable_rom_path := RomLibrary.materialize_rom(rom_path)
+	if playable_rom_path.is_empty():
+		status_label.text = "Failed to extract ROM: %s" % RomLibrary.get_rom_display_name(rom_path)
+		push_error(status_label.text)
+		return false
+
+	var rom_err := host.load_rom(playable_rom_path)
 	if rom_err != OK:
 		status_label.text = "Failed to load ROM: %s" % host.get_last_error()
 		push_error(status_label.text)
@@ -579,7 +585,8 @@ func start_rom(core_name: String, rom_path: String, initial_state: PackedByteArr
 		host.clear_rewind_buffer()
 		host.push_rewind_snapshot()
 	_sync_studio_playback_ui()
-	var display_title := _active_challenge.name if _active_challenge != null else rom_path.get_file()
+	var rom_display := RomLibrary.get_rom_display_name(rom_path)
+	var display_title := _active_challenge.name if _active_challenge != null else rom_display
 	title_label.text = "%s  [%s %s]" % [
 		display_title,
 		host.get_core_name(),
@@ -591,7 +598,7 @@ func start_rom(core_name: String, rom_path: String, initial_state: PackedByteArr
 		host.get_ram_size(),
 	]
 	print("SpeedRunner | Loaded ROM '%s' with %s %s (%.2f FPS, %.0f Hz, RAM %d B)" % [
-		rom_path.get_file(),
+		rom_display,
 		host.get_core_name(),
 		host.get_core_version(),
 		host.get_fps(),
@@ -1564,7 +1571,7 @@ func open_studio_state_picker(is_on_rom_load: bool) -> void:
 	host.set_paused(true)
 	audio_player.stream_paused = true
 
-	_state_picker_title.text = "Choose Starting State — %s" % _current_rom_path.get_file()
+	_state_picker_title.text = "Choose Starting State — %s" % RomLibrary.get_rom_display_name(_current_rom_path)
 	_state_picker_fresh_btn.text = "▶ Start Fresh" if is_on_rom_load else "Cancel"
 	_rebuild_studio_state_picker_list()
 
@@ -1577,7 +1584,7 @@ func _rebuild_studio_state_picker_list() -> void:
 	for child in _state_picker_list.get_children():
 		child.queue_free()
 
-	var rom_sha := RomLibrary.compute_file_sha256(_current_rom_path) if FileAccess.file_exists(_current_rom_path) else ""
+	var rom_sha := RomLibrary.compute_rom_sha256(_current_rom_path)
 	var items := StudioStateLibrary.list_available_states(_current_rom_path, rom_sha)
 	if items.is_empty():
 		var empty := Label.new()
@@ -2551,7 +2558,7 @@ func quick_load_state() -> bool:
 
 
 func _get_quick_state_path() -> String:
-	var stem := _current_rom_path.get_file().get_basename()
+	var stem := RomLibrary.get_rom_display_name(_current_rom_path).get_basename()
 	if stem.is_empty():
 		stem = "quicksave"
 	return CoreResolver.get_save_dir().path_join("%s.%s.state" % [stem, _current_core_name])

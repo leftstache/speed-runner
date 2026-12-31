@@ -7,7 +7,7 @@ const INDEX_FILENAME := "index.json"
 
 
 static func get_rom_states_dir(rom_path: String) -> String:
-	var slug := ChallengeExporter.slugify(rom_path.get_file().get_basename())
+	var slug := ChallengeExporter.slugify(RomLibrary.get_rom_display_name(rom_path).get_basename())
 	return CoreResolver.get_save_dir().path_join(EDITOR_STATES_SUBDIR).path_join(slug)
 
 
@@ -127,7 +127,7 @@ static func list_available_states(rom_path: String, rom_sha256: String) -> Array
 
 	# 2. Quick / legacy .state files matching this ROM's filename stem in saves/
 	var save_dir := CoreResolver.get_save_dir()
-	var rom_stem := rom_path.get_file().get_basename().to_lower()
+	var rom_stem := RomLibrary.get_rom_display_name(rom_path).get_basename().to_lower()
 	if DirAccess.dir_exists_absolute(save_dir):
 		var d := DirAccess.open(save_dir)
 		if d != null:

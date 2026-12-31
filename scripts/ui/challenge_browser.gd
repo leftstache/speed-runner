@@ -1148,7 +1148,14 @@ func _select_challenge_for_detail(challenge: ChallengeData, matched_rom: String,
 	else:
 		rom_style.bg_color = Color("#162920")
 		rom_style.border_color = Color("#3c9e64")
-		_detail_rom_label.text = "ROM Ready: %s" % matched_rom.get_file()
+		var rom_parsed := RomLibrary.parse_rom_path(matched_rom)
+		if bool(rom_parsed["is_archive"]):
+			_detail_rom_label.text = "ROM Ready: %s (in %s)" % [
+				str(rom_parsed["display_filename"]),
+				str(rom_parsed["archive_path"]).get_file(),
+			]
+		else:
+			_detail_rom_label.text = "ROM Ready: %s" % matched_rom.get_file()
 		_detail_play_btn.disabled = false
 
 	_detail_rom_panel.add_theme_stylebox_override("panel", rom_style)
