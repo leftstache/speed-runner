@@ -21,6 +21,8 @@ var _suppress_focus_sfx: bool = true
 
 var _main_content: MarginContainer
 var _back_btn: Button
+var _top_bar_buttons: Array[Button] = []
+var _top_bar_focus_active: bool = false
 var _header_title: Label
 var _summary_label: Label
 var _rom_dir_dialog: FileDialog
@@ -143,6 +145,23 @@ func _process(delta: float) -> void:
 		_refresh_challenge_row_subtitles()
 
 
+func _input(event: InputEvent) -> void:
+	if _is_any_modal_open():
+		return
+	if event.is_action_pressed("pad_x"):
+		get_viewport().set_input_as_handled()
+		if _top_bar_focus_active or _is_top_bar_focused():
+			_exit_top_bar_focus(true)
+		else:
+			_enter_top_bar_focus()
+		return
+	if (_top_bar_focus_active or _is_top_bar_focused()) and (event.is_action_pressed("ui_down") or event.is_action_pressed("pad_down")):
+		if _can_focus_main_content():
+			get_viewport().set_input_as_handled()
+			_exit_top_bar_focus(true)
+			return
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
 		if _collections_backdrop != null and _collections_backdrop.visible:
@@ -157,6 +176,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		if _rom_dirs_backdrop.visible:
 			_close_rom_dirs_modal()
+		elif (_top_bar_focus_active or _is_top_bar_focused()) and _can_focus_main_content():
+			_exit_top_bar_focus(true)
 		elif _view == BrowserView.CHALLENGES:
 			_show_games_view()
 		else:
@@ -252,6 +273,15 @@ func _build_ui() -> void:
 	refresh_btn.pressed.connect(_refresh_all)
 	top_bar.add_child(refresh_btn)
 
+	_top_bar_buttons = [
+		change_collection_btn,
+		rom_dirs_btn,
+		library_btn,
+		open_dir_btn,
+		refresh_btn,
+	]
+	_style_and_wire_top_bar_buttons()
+
 	# --- View 1: Games Picker Grid ---
 	_games_scroll = ScrollContainer.new()
 	_games_scroll.name = "GamesScroll"
@@ -284,7 +314,7 @@ func _build_ui() -> void:
 	games_holder.add_child(_games_grid)
 
 	_games_footer_hint = ButtonIcon.build_prompt_row(
-		["@dpad", "Browse", "·", "@a", "Open", "·", "@b", "Menu"],
+		["@dpad", "Browse", "·", "@a", "Open", "·", "@x", "Top Bar", "·", "@b", "Menu"],
 		18.0,
 		12,
 		Color(0.58, 0.64, 0.76),
@@ -465,7 +495,7 @@ func _build_ui() -> void:
 	right_outer.add_child(footer)
 
 	var nav_hint := ButtonIcon.build_prompt_row(
-		["@dpad_ud", "Select", "·", "@a", "Play", "·", "@b", "Back", "·", "Hold", "@select", "Fast"],
+		["@dpad_ud", "Select", "·", "@a", "Play", "·", "@x", "Top Bar", "·", "@b", "Back", "·", "Hold", "@select", "Fast"],
 		17.0,
 		12,
 		Color(0.58, 0.64, 0.76),
@@ -894,7 +924,9 @@ func _populate_games_grid() -> void:
 
 	if _game_groups.is_empty():
 		_games_empty_label.visible = true
-		_games_empty_label.text = "No challenges found in:\n%s\n\nDrop .challenge files there and click Refresh." % AppState.storage.get_challenge_directory()
+		_games_empty_label.text = "No challenges found in:\n%s\n\nDrop .challenge files there and click Refresh, or press X for Change Collection." % AppState.storage.get_challenge_directory()
+		if _view == BrowserView.GAMES and not _is_any_modal_open():
+			_enter_top_bar_focus(false)
 		return
 
 	_games_empty_label.visible = false
@@ -906,17 +938,18 @@ func _populate_games_grid() -> void:
 		if target_focus == null or str(grp["key"]) == _last_focused_game_key:
 			target_focus = card
 
-	if _view == BrowserView.GAMES and target_focus != null and not _is_any_modal_open():
+	if _view == BrowserView.GAMES and target_focus != null and not _is_any_modal_open() and not _top_bar_focus_active:
 		_focus_silently(target_focus)
 
 
 func _focus_silently(ctrl: Control) -> void:
 	_suppress_focus_sfx = true
-	ctrl.call_deferred("grab_focus")
-	call_deferred("_reenable_focus_sfx")
+	call_deferred("_apply_silent_focus", ctrl)
 
 
-func _reenable_focus_sfx() -> void:
+func _apply_silent_focus(ctrl: Control) -> void:
+	if is_instance_valid(ctrl) and ctrl.is_inside_tree() and ctrl.focus_mode != Control.FOCUS_NONE:
+		ctrl.grab_focus()
 	_suppress_focus_sfx = false
 
 
@@ -1031,6 +1064,7 @@ func _create_game_card(grp: Dictionary) -> Button:
 	)
 	btn.pressed.connect(func() -> void:
 		AppState.play_ui_sfx("confirm")
+		_set_top_bar_focusable(false)
 		_last_focused_game_key = str(grp["key"])
 		_open_game_challenges(grp)
 	)
@@ -1040,6 +1074,7 @@ func _create_game_card(grp: Dictionary) -> Button:
 func _show_games_view(play_back_sfx: bool = true) -> void:
 	if play_back_sfx:
 		AppState.play_ui_sfx("back")
+	_set_top_bar_focusable(false)
 	_view = BrowserView.GAMES
 	_active_game_key = ""
 	_selected_challenge = null
@@ -1095,7 +1130,7 @@ func _open_game_challenges(grp: Dictionary, select_challenge_id: String = "") ->
 		if first_ch.is_valid() and first_rom.is_empty():
 			first_rom = AppState.rom_library.find_rom_by_sha256(first_ch.rom_sha256)
 		_select_challenge_for_detail(first_ch, first_rom, _challenge_row_buttons[initial_idx])
-		if not _is_any_modal_open():
+		if not _is_any_modal_open() and not _top_bar_focus_active:
 			_focus_silently(_challenge_row_buttons[initial_idx])
 
 
@@ -1424,9 +1459,92 @@ func _sync_modal_focus_traps() -> void:
 	_main_content.mouse_behavior_recursive = bg_mouse
 
 
+func _style_and_wire_top_bar_buttons() -> void:
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color("#1e2334")
+	normal.border_color = Color("#313a54")
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(6)
+	normal.content_margin_left = 10
+	normal.content_margin_right = 10
+	normal.content_margin_top = 5
+	normal.content_margin_bottom = 5
+
+	var focused := StyleBoxFlat.new()
+	focused.bg_color = Color("#243b55")
+	focused.border_color = Color("#5ce1e6")
+	focused.set_border_width_all(2)
+	focused.set_corner_radius_all(6)
+	focused.content_margin_left = 9
+	focused.content_margin_right = 9
+	focused.content_margin_top = 4
+	focused.content_margin_bottom = 4
+
+	var count := _top_bar_buttons.size()
+	for i in range(count):
+		var btn := _top_bar_buttons[i]
+		btn.add_theme_stylebox_override("normal", normal)
+		btn.add_theme_stylebox_override("hover", focused)
+		btn.add_theme_stylebox_override("focus", focused)
+		btn.add_theme_stylebox_override("pressed", focused)
+		btn.focus_entered.connect(func() -> void:
+			if not _suppress_focus_sfx:
+				AppState.play_ui_sfx("move")
+		)
+		var prev_btn := _top_bar_buttons[(i - 1 + count) % count]
+		var next_btn := _top_bar_buttons[(i + 1) % count]
+		btn.focus_neighbor_left = btn.get_path_to(prev_btn)
+		btn.focus_neighbor_right = btn.get_path_to(next_btn)
+		btn.focus_neighbor_top = btn.get_path_to(btn)
+
+
+func _set_top_bar_focusable(enabled: bool) -> void:
+	_top_bar_focus_active = enabled
+	var mode := Control.FOCUS_ALL if enabled else Control.FOCUS_NONE
+	for btn in _top_bar_buttons:
+		if is_instance_valid(btn):
+			btn.focus_mode = mode
+
+
+func _is_top_bar_focused() -> bool:
+	var vp := get_viewport()
+	if vp == null:
+		return false
+	var owner := vp.gui_get_focus_owner()
+	return owner != null and _top_bar_buttons.has(owner)
+
+
+func _can_focus_main_content() -> bool:
+	if _view == BrowserView.CHALLENGES:
+		return is_instance_valid(_last_focused_challenge_btn) or not _challenge_row_buttons.is_empty()
+	return _games_grid != null and _games_grid.get_child_count() > 0
+
+
+func _enter_top_bar_focus(play_sfx: bool = true) -> void:
+	if _top_bar_buttons.is_empty():
+		return
+	_set_top_bar_focusable(true)
+	if play_sfx:
+		AppState.play_ui_sfx("move")
+	_focus_silently(_top_bar_buttons[0])
+
+
+func _exit_top_bar_focus(play_sfx: bool = false) -> void:
+	if not _can_focus_main_content():
+		return
+	_set_top_bar_focusable(false)
+	if play_sfx:
+		AppState.play_ui_sfx("move")
+	_restore_main_view_focus()
+
+
 func _restore_main_view_focus() -> void:
-	if _view == BrowserView.CHALLENGES and is_instance_valid(_last_focused_challenge_btn):
-		_focus_silently(_last_focused_challenge_btn)
+	_set_top_bar_focusable(false)
+	if _view == BrowserView.CHALLENGES:
+		if is_instance_valid(_last_focused_challenge_btn):
+			_focus_silently(_last_focused_challenge_btn)
+		elif not _challenge_row_buttons.is_empty() and is_instance_valid(_challenge_row_buttons[0]):
+			_focus_silently(_challenge_row_buttons[0])
 	elif _view == BrowserView.GAMES and _games_grid.get_child_count() > 0:
 		var target_card: Control = _games_grid.get_child(0) as Control
 		for child in _games_grid.get_children():
@@ -1435,6 +1553,8 @@ func _restore_main_view_focus() -> void:
 				break
 		if target_card != null:
 			_focus_silently(target_card)
+	elif not _is_any_modal_open():
+		_enter_top_bar_focus(false)
 
 
 func _open_collections_modal() -> void:
