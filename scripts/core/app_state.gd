@@ -1,6 +1,10 @@
 extends Node
 
 
+signal rom_scan_started()
+signal rom_scan_progress(done: int, total: int, hashed_now: int)
+signal rom_scan_finished(summary: Dictionary)
+
 const MENU_BGM_PATH := "res://assets/music/menu_bgm.wav"
 const BGM_TARGET_DB := -14.0
 const BGM_SILENT_DB := -48.0
@@ -34,6 +38,13 @@ var _bgm_player: AudioStreamPlayer = null
 var _bgm_tween: Tween = null
 var _bgm_want_playing: bool = false
 
+var _rom_scan_thread: Thread = null
+var _rom_scan_in_progress: bool = false
+var _rom_scan_done_this_session: bool = false
+var _rom_scan_pending_rescan: bool = false
+var _rom_scan_progress_done: int = 0
+var _rom_scan_progress_total: int = 0
+
 
 func _ready() -> void:
 	_apply_default_window_mode()
@@ -43,6 +54,13 @@ func _ready() -> void:
 	rom_library.load_cache()
 	_init_ui_sfx()
 	_init_menu_bgm()
+	call_deferred("ensure_roms_scanned_async")
+
+
+func _exit_tree() -> void:
+	if _rom_scan_thread != null and _rom_scan_thread.is_started():
+		_rom_scan_thread.wait_to_finish()
+		_rom_scan_thread = null
 
 
 func _apply_default_window_mode() -> void:
@@ -154,7 +172,80 @@ func play_ui_sfx(sfx_name: String) -> void:
 
 
 func rescan_roms() -> Dictionary:
-	return rom_library.scan_directories(storage.get_rom_directories())
+	var summary := rom_library.scan_directories(storage.get_rom_directories())
+	_rom_scan_done_this_session = true
+	return summary
+
+
+func is_rom_scan_in_progress() -> bool:
+	return _rom_scan_in_progress
+
+
+func get_rom_scan_progress() -> Vector2i:
+	return Vector2i(_rom_scan_progress_done, _rom_scan_progress_total)
+
+
+func ensure_roms_scanned_async() -> void:
+	if not storage.has_rom_directories():
+		return
+	if _rom_scan_done_this_session or _rom_scan_in_progress:
+		return
+	rescan_roms_async()
+
+
+func rescan_roms_async() -> void:
+	if _rom_scan_in_progress:
+		_rom_scan_pending_rescan = true
+		return
+	var dirs := storage.get_rom_directories()
+	if dirs.is_empty():
+		var empty_summary := rom_library.scan_directories(dirs)
+		_rom_scan_done_this_session = true
+		rom_scan_finished.emit(empty_summary)
+		return
+
+	_rom_scan_in_progress = true
+	_rom_scan_pending_rescan = false
+	_rom_scan_progress_done = 0
+	_rom_scan_progress_total = 0
+	rom_scan_started.emit()
+
+	var snapshot := rom_library.get_cache_snapshot()
+	_rom_scan_thread = Thread.new()
+	var err := _rom_scan_thread.start(_rom_scan_worker.bind(dirs, snapshot))
+	if err != OK:
+		_rom_scan_thread = null
+		_rom_scan_in_progress = false
+		var fallback := rescan_roms()
+		rom_scan_finished.emit(fallback)
+
+
+func _rom_scan_worker(dirs: PackedStringArray, snapshot: Dictionary) -> void:
+	var progress_cb := func(done: int, total: int, hashed_now: int) -> void:
+		call_deferred("_on_rom_scan_worker_progress", done, total, hashed_now)
+	var result := RomLibrary.scan_directories_into_snapshot(dirs, snapshot, progress_cb)
+	call_deferred("_on_rom_scan_worker_finished", result)
+
+
+func _on_rom_scan_worker_progress(done: int, total: int, hashed_now: int) -> void:
+	_rom_scan_progress_done = done
+	_rom_scan_progress_total = total
+	rom_scan_progress.emit(done, total, hashed_now)
+
+
+func _on_rom_scan_worker_finished(result: Dictionary) -> void:
+	if _rom_scan_thread != null and _rom_scan_thread.is_started():
+		_rom_scan_thread.wait_to_finish()
+	_rom_scan_thread = null
+	_rom_scan_in_progress = false
+	_rom_scan_done_this_session = true
+
+	var summary := rom_library.apply_scan_result(result)
+	rom_scan_finished.emit(summary)
+
+	if _rom_scan_pending_rescan:
+		_rom_scan_pending_rescan = false
+		rescan_roms_async()
 
 
 func load_challenges() -> Array[ChallengeData]:

@@ -5,6 +5,7 @@ extends RefCounted
 const CACHE_PATH := "user://rom_sha_cache.json"
 const HASH_CHUNK_SIZE := 65536
 const MAX_ROM_BYTES := 67108864 # 64 MB
+const PROGRESS_INTERVAL_MSEC := 60
 
 const ROM_EXTENSIONS := [
 	"nes", "fds", "unf",
@@ -17,14 +18,15 @@ const ROM_EXTENSIONS := [
 var _path_cache: Dictionary = {}
 # sha256 (lowercase) -> absolute file path
 var _sha_to_path: Dictionary = {}
+var cache_path: String = CACHE_PATH
 
 
 func load_cache() -> void:
 	_path_cache = {}
 	_sha_to_path = {}
-	if not FileAccess.file_exists(CACHE_PATH):
+	if not FileAccess.file_exists(cache_path):
 		return
-	var text := FileAccess.get_file_as_string(CACHE_PATH)
+	var text := FileAccess.get_file_as_string(cache_path)
 	var parsed: Variant = JSON.parse_string(text)
 	if parsed is Dictionary:
 		_path_cache = parsed
@@ -32,18 +34,31 @@ func load_cache() -> void:
 
 
 func save_cache() -> Error:
-	var file := FileAccess.open(CACHE_PATH, FileAccess.WRITE)
+	var file := FileAccess.open(cache_path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	file.store_string(JSON.stringify(_path_cache, "\t"))
+	file.store_string(JSON.stringify(_path_cache))
 	file.close()
 	return OK
 
 
+func get_cache_snapshot() -> Dictionary:
+	return _path_cache.duplicate(true)
+
+
 func scan_directories(directories: PackedStringArray) -> Dictionary:
+	var result := scan_directories_into_snapshot(directories, _path_cache.duplicate(true))
+	return apply_scan_result(result)
+
+
+static func scan_directories_into_snapshot(
+	directories: PackedStringArray,
+	initial_cache: Dictionary,
+	progress_cb: Callable = Callable()
+) -> Dictionary:
+	var working_cache: Dictionary = initial_cache
 	var seen_paths: Dictionary = {}
-	var hashed_now := 0
-	var cached_hits := 0
+	var all_files: PackedStringArray = []
 	var scanned_dirs := 0
 
 	for dir_path in directories:
@@ -52,47 +67,84 @@ func scan_directories(directories: PackedStringArray) -> Dictionary:
 			continue
 		scanned_dirs += 1
 		var files := _collect_rom_files_recursive(clean)
-		for file_path in files:
-			seen_paths[file_path] = true
-			var mtime := FileAccess.get_modified_time(file_path)
-			var size := _get_file_size(file_path)
-			if size <= 0 or size > MAX_ROM_BYTES:
-				continue
+		for f in files:
+			all_files.append(f)
 
-			var cached: Variant = _path_cache.get(file_path, null)
-			if cached is Dictionary \
-					and int(cached.get("size", -1)) == size \
-					and int(cached.get("mtime", -1)) == mtime \
-					and not str(cached.get("sha256", "")).is_empty():
-				cached_hits += 1
-				continue
+	var total_files := all_files.size()
+	var hashed_now := 0
+	var cached_hits := 0
+	var last_progress_msec := Time.get_ticks_msec()
 
+	if progress_cb.is_valid():
+		progress_cb.call(0, total_files, 0)
+
+	for i in range(total_files):
+		var file_path := all_files[i]
+		seen_paths[file_path] = true
+
+		var size := _get_file_size(file_path)
+		if size <= 0 or size > MAX_ROM_BYTES:
+			continue
+		var mtime := FileAccess.get_modified_time(file_path)
+
+		var cached: Variant = working_cache.get(file_path, null)
+		if cached is Dictionary \
+				and int(cached.get("size", -1)) == size \
+				and int(cached.get("mtime", -1)) == mtime \
+				and not str(cached.get("sha256", "")).is_empty():
+			cached_hits += 1
+		else:
 			var sha := compute_file_sha256(file_path)
 			if not sha.is_empty():
-				_path_cache[file_path] = {
+				working_cache[file_path] = {
 					"sha256": sha,
 					"size": size,
 					"mtime": mtime,
 				}
 				hashed_now += 1
 
+		if progress_cb.is_valid():
+			var now := Time.get_ticks_msec()
+			if now - last_progress_msec >= PROGRESS_INTERVAL_MSEC:
+				last_progress_msec = now
+				progress_cb.call(i + 1, total_files, hashed_now)
+
 	# Prune entries no longer present in the configured ROM directories.
 	var stale_keys: Array[String] = []
-	for path_key in _path_cache.keys():
+	for path_key in working_cache.keys():
 		if not seen_paths.has(path_key):
 			stale_keys.append(str(path_key))
 	for stale in stale_keys:
-		_path_cache.erase(stale)
+		working_cache.erase(stale)
 
-	_rebuild_sha_index()
-	save_cache()
+	if progress_cb.is_valid():
+		progress_cb.call(total_files, total_files, hashed_now)
 
+	var changed := (hashed_now > 0) or (not stale_keys.is_empty())
 	return {
-		"total_roms": _path_cache.size(),
-		"hashed_now": hashed_now,
-		"cached_hits": cached_hits,
-		"directories_scanned": scanned_dirs,
+		"path_cache": working_cache,
+		"changed": changed,
+		"summary": {
+			"total_roms": working_cache.size(),
+			"hashed_now": hashed_now,
+			"cached_hits": cached_hits,
+			"pruned_count": stale_keys.size(),
+			"directories_scanned": scanned_dirs,
+			"changed": changed,
+		},
 	}
+
+
+func apply_scan_result(result: Dictionary) -> Dictionary:
+	var new_cache: Variant = result.get("path_cache", null)
+	if new_cache is Dictionary:
+		_path_cache = new_cache
+		_rebuild_sha_index()
+	var changed := bool(result.get("changed", false))
+	if changed or not FileAccess.file_exists(cache_path):
+		save_cache()
+	var summary: Variant = result.get("summary", {})
+	return summary if summary is Dictionary else {}
 
 
 func find_rom_by_sha256(sha256: String) -> String:
@@ -113,8 +165,6 @@ func get_all_roms() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for path_key in _path_cache.keys():
 		var file_path := str(path_key)
-		if not FileAccess.file_exists(file_path):
-			continue
 		var entry: Variant = _path_cache[path_key]
 		if not (entry is Dictionary):
 			continue
@@ -171,7 +221,7 @@ func _rebuild_sha_index() -> void:
 				_sha_to_path[sha] = str(path_key)
 
 
-func _collect_rom_files_recursive(root_dir: String) -> PackedStringArray:
+static func _collect_rom_files_recursive(root_dir: String) -> PackedStringArray:
 	var found: PackedStringArray = []
 	var queue: Array[String] = [root_dir]
 	while not queue.is_empty():
@@ -201,12 +251,7 @@ static func _is_rom_filename(filename: String) -> bool:
 
 
 static func _get_file_size(file_path: String) -> int:
-	var f := FileAccess.open(file_path, FileAccess.READ)
-	if f == null:
-		return -1
-	var length := f.get_length()
-	f.close()
-	return length
+	return FileAccess.get_size(file_path)
 
 
 static func compute_file_sha256(file_path: String) -> String:

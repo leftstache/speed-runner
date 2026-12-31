@@ -58,6 +58,7 @@ var _rom_dirs_backdrop: ColorRect
 var _rom_dirs_list: VBoxContainer
 var _rom_dirs_hint: Label
 var _rom_dirs_done_btn: Button
+var _rom_dirs_dirty: bool = false
 
 
 func _ready() -> void:
@@ -65,11 +66,14 @@ func _ready() -> void:
 	_build_ui()
 	AppState.fade_in_menu_bgm()
 	resized.connect(_update_responsive_columns)
+	AppState.rom_scan_started.connect(_on_rom_scan_started)
+	AppState.rom_scan_progress.connect(_on_rom_scan_progress)
+	AppState.rom_scan_finished.connect(_on_rom_scan_finished)
 
+	_refresh_challenges_only()
 	if AppState.storage.has_rom_directories():
-		_refresh_all()
+		AppState.ensure_roms_scanned_async()
 	else:
-		_refresh_challenges_only()
 		_open_rom_dirs_modal(true)
 
 	call_deferred("_update_responsive_columns")
@@ -78,6 +82,15 @@ func _ready() -> void:
 		var target_group := _find_game_group(AppState.last_browser_game_key)
 		if not target_group.is_empty():
 			_open_game_challenges(target_group, AppState.last_browser_challenge_id)
+
+
+func _exit_tree() -> void:
+	if AppState.rom_scan_started.is_connected(_on_rom_scan_started):
+		AppState.rom_scan_started.disconnect(_on_rom_scan_started)
+	if AppState.rom_scan_progress.is_connected(_on_rom_scan_progress):
+		AppState.rom_scan_progress.disconnect(_on_rom_scan_progress)
+	if AppState.rom_scan_finished.is_connected(_on_rom_scan_finished):
+		AppState.rom_scan_finished.disconnect(_on_rom_scan_finished)
 
 
 func _process(delta: float) -> void:
@@ -565,24 +578,61 @@ func _scroll_control_into_view(scroll: ScrollContainer, ctrl: Control, padding: 
 
 
 func _refresh_all() -> void:
-	var scan := AppState.rescan_roms()
 	_refresh_challenges_only()
-	_summary_label.text = "%d game(s) · %d challenge(s) · %d ROM(s)" % [
-		_game_groups.size(),
-		_challenges.size(),
-		int(scan.get("total_roms", 0)),
-	]
+	AppState.rescan_roms_async()
+
+
+func _update_summary_label() -> void:
+	if _summary_label == null:
+		return
+	if AppState.is_rom_scan_in_progress():
+		var prog := AppState.get_rom_scan_progress()
+		if prog.y > 0:
+			_summary_label.text = "%d game(s) · %d challenge(s) · Scanning ROMs (%d/%d)..." % [
+				_game_groups.size(),
+				_challenges.size(),
+				prog.x,
+				prog.y,
+			]
+		else:
+			_summary_label.text = "%d game(s) · %d challenge(s) · Scanning ROMs..." % [
+				_game_groups.size(),
+				_challenges.size(),
+			]
+	else:
+		_summary_label.text = "%d game(s) · %d challenge(s) · %d ROM(s)" % [
+			_game_groups.size(),
+			_challenges.size(),
+			AppState.rom_library.get_rom_count(),
+		]
+
+
+func _on_rom_scan_started() -> void:
+	_update_summary_label()
+
+
+func _on_rom_scan_progress(_done: int, _total: int, _hashed_now: int) -> void:
+	_update_summary_label()
+
+
+func _on_rom_scan_finished(summary: Dictionary) -> void:
+	var changed := bool(summary.get("changed", false))
+	var had_missing := false
+	for grp in _game_groups:
+		if str(grp.get("matched_rom", "")).is_empty():
+			had_missing = true
+			break
+	if changed or had_missing:
+		_refresh_challenges_only()
+	else:
+		_update_summary_label()
 
 
 func _refresh_challenges_only() -> void:
 	_challenges = AppState.load_challenges()
 	_rebuild_game_groups()
 	_populate_games_grid()
-	_summary_label.text = "%d game(s) · %d challenge(s) · %d ROM(s)" % [
-		_game_groups.size(),
-		_challenges.size(),
-		AppState.rom_library.get_rom_count(),
-	]
+	_update_summary_label()
 	if _view == BrowserView.CHALLENGES:
 		var grp := _find_game_group(_active_game_key)
 		if grp.is_empty():
@@ -725,6 +775,7 @@ func _create_game_card(grp: Dictionary) -> Button:
 
 	var btn := Button.new()
 	btn.name = "GameCard_" + ChallengeExporter.slugify(str(grp["title"]))
+	btn.set_meta("game_key", str(grp["key"]))
 	btn.custom_minimum_size = Vector2(310, 236)
 	btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	btn.clip_contents = true
@@ -1219,6 +1270,7 @@ func _on_play_selected_challenge() -> void:
 
 
 func _open_rom_dirs_modal(is_first_run: bool) -> void:
+	_rom_dirs_dirty = false
 	if not is_first_run:
 		AppState.play_ui_sfx("confirm")
 	if is_first_run:
@@ -1256,6 +1308,7 @@ func _rebuild_rom_dirs_list() -> void:
 		rm.text = "Remove"
 		rm.pressed.connect(func() -> void:
 			AppState.storage.remove_rom_directory(dir_path)
+			_rom_dirs_dirty = true
 			_rebuild_rom_dirs_list()
 		)
 		row.add_child(rm)
@@ -1275,17 +1328,27 @@ func _on_add_rom_folder_pressed() -> void:
 
 func _on_rom_dir_selected(dir_path: String) -> void:
 	AppState.storage.add_rom_directory(dir_path)
+	_rom_dirs_dirty = true
 	_rebuild_rom_dirs_list()
-	_refresh_all()
 
 
 func _close_rom_dirs_modal() -> void:
 	AppState.play_ui_sfx("back")
 	_rom_dirs_backdrop.visible = false
 	_sync_modal_focus_traps()
-	_refresh_all()
+	if _rom_dirs_dirty:
+		_rom_dirs_dirty = false
+		_refresh_all()
 	if _view == BrowserView.CHALLENGES and is_instance_valid(_last_focused_challenge_btn):
 		_focus_silently(_last_focused_challenge_btn)
+	elif _view == BrowserView.GAMES and _games_grid.get_child_count() > 0:
+		var target_card: Control = _games_grid.get_child(0) as Control
+		for child in _games_grid.get_children():
+			if child is Button and child.has_meta("game_key") and str(child.get_meta("game_key")) == _last_focused_game_key:
+				target_card = child
+				break
+		if target_card != null:
+			_focus_silently(target_card)
 
 
 func _on_top_back_pressed() -> void:

@@ -1,6 +1,8 @@
 extends Control
 
 
+const MAX_VISIBLE_ROM_CARDS := 200
+
 var _downloader: CoreDownloader
 var _tabs: TabContainer
 var _status_label: Label
@@ -33,13 +35,26 @@ func _ready() -> void:
 
 	_build_ui()
 	AppState.fade_in_menu_bgm()
-
-	if AppState.storage.has_rom_directories():
-		AppState.rescan_roms()
+	AppState.rom_scan_started.connect(_on_rom_scan_started)
+	AppState.rom_scan_progress.connect(_on_rom_scan_progress)
+	AppState.rom_scan_finished.connect(_on_rom_scan_finished)
 
 	_refresh_roms_tab()
 	_refresh_cores_tab()
+	if AppState.storage.has_rom_directories():
+		AppState.ensure_roms_scanned_async()
+		if AppState.is_rom_scan_in_progress():
+			_on_rom_scan_started()
 	_tabs.current_tab = clampi(AppState.library_initial_tab, 0, _tabs.get_tab_count() - 1)
+
+
+func _exit_tree() -> void:
+	if AppState.rom_scan_started.is_connected(_on_rom_scan_started):
+		AppState.rom_scan_started.disconnect(_on_rom_scan_started)
+	if AppState.rom_scan_progress.is_connected(_on_rom_scan_progress):
+		AppState.rom_scan_progress.disconnect(_on_rom_scan_progress)
+	if AppState.rom_scan_finished.is_connected(_on_rom_scan_finished):
+		AppState.rom_scan_finished.disconnect(_on_rom_scan_finished)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -297,7 +312,7 @@ func _refresh_roms_tab() -> void:
 			rm_btn.text = "Remove"
 			rm_btn.pressed.connect(func() -> void:
 				AppState.storage.remove_rom_directory(dir_path)
-				AppState.rescan_roms()
+				AppState.rescan_roms_async()
 				_refresh_roms_tab()
 			)
 			row.add_child(rm_btn)
@@ -313,7 +328,9 @@ func _populate_rom_list() -> void:
 		child.queue_free()
 
 	var query := _rom_search_edit.text.strip_edges().to_lower()
+	var matched := 0
 	var shown := 0
+	var core_installed_cache: Dictionary = {}
 
 	for rom in _all_roms:
 		var fname := str(rom["filename"])
@@ -324,6 +341,9 @@ func _populate_rom_list() -> void:
 			if not (fname.to_lower().contains(query) or sys.to_lower().contains(query) or sha.contains(query)):
 				continue
 
+		matched += 1
+		if shown >= MAX_VISIBLE_ROM_CARDS:
+			continue
 		shown += 1
 		var card := _make_card_panel("#1b1f2e", "#323952")
 		_rom_list_box.add_child(card)
@@ -366,12 +386,24 @@ func _populate_rom_list() -> void:
 		row.add_child(copy_btn)
 
 		var core_id := str(rom["core"])
-		var core_installed := not CoreResolver.resolve_core_path(core_id).is_empty()
+		var core_installed: bool
+		if core_installed_cache.has(core_id):
+			core_installed = bool(core_installed_cache[core_id])
+		else:
+			core_installed = not CoreResolver.resolve_core_path(core_id).is_empty()
+			core_installed_cache[core_id] = core_installed
 		var play_btn := Button.new()
 		play_btn.text = "Play" if core_installed else "Need %s" % core_id
 		play_btn.disabled = not core_installed
 		play_btn.pressed.connect(func() -> void: _launch_rom_direct(core_id, full_path))
 		row.add_child(play_btn)
+
+	if matched > shown:
+		var more_lbl := Label.new()
+		more_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		more_lbl.text = "Showing first %d of %d matching ROMs — use Search above to narrow results." % [shown, matched]
+		more_lbl.modulate = Color(0.75, 0.80, 0.90)
+		_rom_list_box.add_child(more_lbl)
 
 	if shown == 0:
 		var empty := Label.new()
@@ -380,7 +412,7 @@ func _populate_rom_list() -> void:
 		empty.modulate = Color(0.68, 0.72, 0.8)
 		_rom_list_box.add_child(empty)
 
-	_rom_count_label.text = "%d of %d ROM(s)" % [shown, _all_roms.size()]
+	_rom_count_label.text = "%d of %d ROM(s)" % [matched, _all_roms.size()]
 
 
 func _refresh_cores_tab() -> void:
@@ -511,20 +543,30 @@ func _on_add_rom_folder_pressed() -> void:
 
 func _on_rom_dir_selected(dir_path: String) -> void:
 	AppState.storage.add_rom_directory(dir_path)
-	var scan := AppState.rescan_roms()
-	_status_label.text = "Indexed %d ROM(s) (%d newly hashed)" % [
-		int(scan.get("total_roms", 0)),
-		int(scan.get("hashed_now", 0)),
-	]
+	AppState.rescan_roms_async()
 	_refresh_roms_tab()
 
 
 func _on_rescan_roms_pressed() -> void:
-	var scan := AppState.rescan_roms()
-	_status_label.text = "Rescanned: %d ROM(s) (%d cached, %d hashed)" % [
-		int(scan.get("total_roms", 0)),
-		int(scan.get("cached_hits", 0)),
-		int(scan.get("hashed_now", 0)),
+	AppState.rescan_roms_async()
+
+
+func _on_rom_scan_started() -> void:
+	_status_label.text = "Scanning ROM directories..."
+
+
+func _on_rom_scan_progress(done: int, total: int, hashed_now: int) -> void:
+	if total > 0:
+		_status_label.text = "Scanning ROMs: %d / %d (%d newly hashed)..." % [done, total, hashed_now]
+	else:
+		_status_label.text = "Scanning ROM directories..."
+
+
+func _on_rom_scan_finished(summary: Dictionary) -> void:
+	_status_label.text = "Indexed %d ROM(s) (%d cached, %d hashed)" % [
+		int(summary.get("total_roms", 0)),
+		int(summary.get("cached_hits", 0)),
+		int(summary.get("hashed_now", 0)),
 	]
 	_refresh_roms_tab()
 
