@@ -7,6 +7,7 @@ const LEADERBOARDS_PATH := "user://leaderboards.json"
 
 var _settings: Dictionary = {}
 var _leaderboards: Dictionary = {}
+var settings_path: String = SETTINGS_PATH
 
 
 func load_all() -> void:
@@ -15,23 +16,27 @@ func load_all() -> void:
 
 
 func _load_settings() -> void:
+	var default_dir := get_default_collection_directory()
 	_settings = {
 		"rom_directories": [],
-		"challenge_directory": CoreResolver.get_app_data_dir(),
+		"challenge_directory": default_dir,
+		"collection_directories": [],
 	}
-	if not FileAccess.file_exists(SETTINGS_PATH):
+	if not FileAccess.file_exists(settings_path):
 		return
-	var text := FileAccess.get_file_as_string(SETTINGS_PATH)
+	var text := FileAccess.get_file_as_string(settings_path)
 	var parsed: Variant = JSON.parse_string(text)
 	if parsed is Dictionary:
 		if parsed.has("rom_directories") and parsed["rom_directories"] is Array:
 			_settings["rom_directories"] = parsed["rom_directories"]
+		if parsed.has("collection_directories") and parsed["collection_directories"] is Array:
+			_settings["collection_directories"] = parsed["collection_directories"]
 		if parsed.has("challenge_directory") and not str(parsed["challenge_directory"]).strip_edges().is_empty():
-			_settings["challenge_directory"] = str(parsed["challenge_directory"]).strip_edges()
+			_settings["challenge_directory"] = _normalize_dir_path(str(parsed["challenge_directory"]))
 
 
 func save_settings() -> Error:
-	var file := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	var file := FileAccess.open(settings_path, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
 	file.store_string(JSON.stringify(_settings, "\t"))
@@ -79,21 +84,115 @@ func remove_rom_directory(dir_path: String) -> bool:
 	return true
 
 
+static func _normalize_dir_path(dir_path: String) -> String:
+	var clean := dir_path.strip_edges().simplify_path()
+	while clean.length() > 1 and (clean.ends_with("/") or clean.ends_with("\\")):
+		clean = clean.substr(0, clean.length() - 1)
+	return clean
+
+
+func get_default_collection_directory() -> String:
+	return _normalize_dir_path(CoreResolver.get_app_data_dir())
+
+
 func get_challenge_directory() -> String:
-	var path := str(_settings.get("challenge_directory", CoreResolver.get_app_data_dir())).strip_edges()
+	var path := _normalize_dir_path(str(_settings.get("challenge_directory", get_default_collection_directory())))
 	if path.is_empty():
-		path = CoreResolver.get_app_data_dir()
+		path = get_default_collection_directory()
 	DirAccess.make_dir_recursive_absolute(path)
 	return path
 
 
 func set_challenge_directory(dir_path: String) -> void:
-	var clean := dir_path.strip_edges().simplify_path()
+	set_active_collection_directory(dir_path)
+
+
+func get_collection_directories() -> PackedStringArray:
+	var default_dir := get_default_collection_directory()
+	DirAccess.make_dir_recursive_absolute(default_dir)
+	var out: PackedStringArray = [default_dir]
+	var raw: Variant = _settings.get("collection_directories", [])
+	if raw is Array:
+		for item in raw:
+			var clean := _normalize_dir_path(str(item))
+			if not clean.is_empty() and not out.has(clean):
+				out.append(clean)
+	var active := _normalize_dir_path(str(_settings.get("challenge_directory", default_dir)))
+	if not active.is_empty() and not out.has(active):
+		out.append(active)
+	return out
+
+
+func add_collection_directory(dir_path: String) -> bool:
+	var clean := _normalize_dir_path(dir_path)
+	if clean.is_empty():
+		return false
+	var default_dir := get_default_collection_directory()
+	if clean == default_dir:
+		return false
+	var saved: Array = []
+	var raw: Variant = _settings.get("collection_directories", [])
+	if raw is Array:
+		for item in raw:
+			var p := _normalize_dir_path(str(item))
+			if not p.is_empty() and p != default_dir and not saved.has(p):
+				saved.append(p)
+	if saved.has(clean):
+		return false
+	saved.append(clean)
+	_settings["collection_directories"] = saved
+	save_settings()
+	return true
+
+
+func remove_collection_directory(dir_path: String) -> bool:
+	var clean := _normalize_dir_path(dir_path)
+	var default_dir := get_default_collection_directory()
+	if clean.is_empty() or clean == default_dir:
+		return false
+	var saved: Array = []
+	var raw: Variant = _settings.get("collection_directories", [])
+	var removed := false
+	if raw is Array:
+		for item in raw:
+			var p := _normalize_dir_path(str(item))
+			if p == clean:
+				removed = true
+			elif not p.is_empty() and p != default_dir and not saved.has(p):
+				saved.append(p)
+	var active := _normalize_dir_path(str(_settings.get("challenge_directory", default_dir)))
+	if active == clean:
+		_settings["challenge_directory"] = default_dir
+		removed = true
+	if not removed:
+		return false
+	_settings["collection_directories"] = saved
+	save_settings()
+	return true
+
+
+func set_active_collection_directory(dir_path: String) -> void:
+	var clean := _normalize_dir_path(dir_path)
 	if clean.is_empty():
 		return
+	var default_dir := get_default_collection_directory()
+	if clean != default_dir:
+		add_collection_directory(clean)
 	_settings["challenge_directory"] = clean
 	DirAccess.make_dir_recursive_absolute(clean)
 	save_settings()
+
+
+func get_active_collection() -> ChallengeCollection:
+	return ChallengeCollection.load_from_directory(get_challenge_directory(), get_default_collection_directory())
+
+
+func get_all_collections() -> Array[ChallengeCollection]:
+	var out: Array[ChallengeCollection] = []
+	var default_dir := get_default_collection_directory()
+	for dir_path in get_collection_directories():
+		out.append(ChallengeCollection.load_from_directory(dir_path, default_dir))
+	return out
 
 
 func open_challenge_directory() -> Error:

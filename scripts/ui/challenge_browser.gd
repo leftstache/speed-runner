@@ -60,6 +60,13 @@ var _rom_dirs_hint: Label
 var _rom_dirs_done_btn: Button
 var _rom_dirs_dirty: bool = false
 
+# Challenge collections modal
+var _active_collection: ChallengeCollection = null
+var _collections_backdrop: ColorRect
+var _collections_list: VBoxContainer
+var _collections_done_btn: Button
+var _collection_dir_dialog: FileDialog
+
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -94,7 +101,7 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if _view != BrowserView.CHALLENGES or _rom_dirs_backdrop.visible or _selected_challenge == null:
+	if _view != BrowserView.CHALLENGES or _is_any_modal_open() or _selected_challenge == null:
 		_reset_hold_sec = 0.0
 		_reset_hold_consumed = false
 		return
@@ -131,7 +138,9 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
 		get_viewport().set_input_as_handled()
-		if _rom_dirs_backdrop.visible:
+		if _collections_backdrop != null and _collections_backdrop.visible:
+			_close_collections_modal()
+		elif _rom_dirs_backdrop.visible:
 			_close_rom_dirs_modal()
 		elif _view == BrowserView.CHALLENGES:
 			_show_games_view()
@@ -191,6 +200,13 @@ func _build_ui() -> void:
 	_summary_label.add_theme_font_size_override("font_size", 12)
 	_summary_label.modulate = Color(0.68, 0.74, 0.86)
 	top_bar.add_child(_summary_label)
+
+	var change_collection_btn := Button.new()
+	change_collection_btn.name = "ChangeCollectionButton"
+	change_collection_btn.text = "Change Collection"
+	change_collection_btn.focus_mode = Control.FOCUS_NONE
+	change_collection_btn.pressed.connect(_open_collections_modal)
+	top_bar.add_child(change_collection_btn)
 
 	var rom_dirs_btn := Button.new()
 	rom_dirs_btn.name = "RomFoldersButton"
@@ -477,7 +493,16 @@ func _build_ui() -> void:
 	_rom_dir_dialog.dir_selected.connect(_on_rom_dir_selected)
 	add_child(_rom_dir_dialog)
 
+	_collection_dir_dialog = FileDialog.new()
+	_collection_dir_dialog.name = "CollectionDirDialog"
+	_collection_dir_dialog.title = "Add Challenge Collection Directory"
+	_collection_dir_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_collection_dir_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	_collection_dir_dialog.dir_selected.connect(_on_collection_dir_selected)
+	add_child(_collection_dir_dialog)
+
 	_build_rom_dirs_modal()
+	_build_collections_modal()
 
 
 func _build_rom_dirs_modal() -> void:
@@ -540,6 +565,84 @@ func _build_rom_dirs_modal() -> void:
 	actions.add_child(_rom_dirs_done_btn)
 
 
+func _build_collections_modal() -> void:
+	_collections_backdrop = ColorRect.new()
+	_collections_backdrop.name = "CollectionsBackdrop"
+	_collections_backdrop.color = Color(0.0, 0.0, 0.0, 0.72)
+	_collections_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_collections_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_collections_backdrop.visible = false
+	add_child(_collections_backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_collections_backdrop.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.name = "CollectionsModalPanel"
+	panel.custom_minimum_size = Vector2(660, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#1b1d27")
+	style.border_color = Color("#3b4158")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(20)
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	panel.add_child(vbox)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
+	vbox.add_child(header)
+
+	var heading := Label.new()
+	heading.text = "Challenge Collections"
+	heading.add_theme_font_size_override("font_size", 20)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(heading)
+
+	var add_btn := Button.new()
+	add_btn.name = "AddCollectionFolderButton"
+	add_btn.text = "+ Add Folder..."
+	add_btn.pressed.connect(_on_add_collection_folder_pressed)
+	header.add_child(add_btn)
+
+	var hint := Label.new()
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.modulate = Color(0.72, 0.78, 0.88)
+	hint.text = "Select a challenge collection to browse, or add any directory containing .challenge files. Optional challenge-collection.yml (name, version, author) and icon.png are displayed automatically."
+	vbox.add_child(hint)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 300)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.clip_contents = true
+	vbox.add_child(scroll)
+
+	_collections_list = VBoxContainer.new()
+	_collections_list.name = "CollectionsList"
+	_collections_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_collections_list.add_theme_constant_override("separation", 8)
+	scroll.add_child(_collections_list)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.add_theme_constant_override("separation", 10)
+	vbox.add_child(actions)
+
+	_collections_done_btn = Button.new()
+	_collections_done_btn.name = "CollectionsDoneButton"
+	_collections_done_btn.text = "Done"
+	_collections_done_btn.custom_minimum_size = Vector2(100, 34)
+	_collections_done_btn.pressed.connect(_close_collections_modal)
+	actions.add_child(_collections_done_btn)
+
+
 func _update_responsive_columns() -> void:
 	if _games_grid == null:
 		return
@@ -585,22 +688,29 @@ func _refresh_all() -> void:
 func _update_summary_label() -> void:
 	if _summary_label == null:
 		return
+	var col_prefix := ""
+	if _active_collection != null and not _active_collection.name.is_empty():
+		if not _active_collection.is_default or _active_collection.has_manifest:
+			col_prefix = "%s · " % _active_collection.name
 	if AppState.is_rom_scan_in_progress():
 		var prog := AppState.get_rom_scan_progress()
 		if prog.y > 0:
-			_summary_label.text = "%d game(s) · %d challenge(s) · Scanning ROMs (%d/%d)..." % [
+			_summary_label.text = "%s%d game(s) · %d challenge(s) · Scanning ROMs (%d/%d)..." % [
+				col_prefix,
 				_game_groups.size(),
 				_challenges.size(),
 				prog.x,
 				prog.y,
 			]
 		else:
-			_summary_label.text = "%d game(s) · %d challenge(s) · Scanning ROMs..." % [
+			_summary_label.text = "%s%d game(s) · %d challenge(s) · Scanning ROMs..." % [
+				col_prefix,
 				_game_groups.size(),
 				_challenges.size(),
 			]
 	else:
-		_summary_label.text = "%d game(s) · %d challenge(s) · %d ROM(s)" % [
+		_summary_label.text = "%s%d game(s) · %d challenge(s) · %d ROM(s)" % [
+			col_prefix,
 			_game_groups.size(),
 			_challenges.size(),
 			AppState.rom_library.get_rom_count(),
@@ -629,6 +739,7 @@ func _on_rom_scan_finished(summary: Dictionary) -> void:
 
 
 func _refresh_challenges_only() -> void:
+	_active_collection = AppState.storage.get_active_collection()
 	_challenges = AppState.load_challenges()
 	_rebuild_game_groups()
 	_populate_games_grid()
@@ -753,7 +864,7 @@ func _populate_games_grid() -> void:
 		if target_focus == null or str(grp["key"]) == _last_focused_game_key:
 			target_focus = card
 
-	if _view == BrowserView.GAMES and target_focus != null and not _rom_dirs_backdrop.visible:
+	if _view == BrowserView.GAMES and target_focus != null and not _is_any_modal_open():
 		_focus_silently(target_focus)
 
 
@@ -942,7 +1053,7 @@ func _open_game_challenges(grp: Dictionary, select_challenge_id: String = "") ->
 		if first_ch.is_valid() and first_rom.is_empty():
 			first_rom = AppState.rom_library.find_rom_by_sha256(first_ch.rom_sha256)
 		_select_challenge_for_detail(first_ch, first_rom, _challenge_row_buttons[initial_idx])
-		if not _rom_dirs_backdrop.visible:
+		if not _is_any_modal_open():
 			_focus_silently(_challenge_row_buttons[initial_idx])
 
 
@@ -1258,12 +1369,241 @@ func _refresh_detail_leaderboard(challenge_id: String, just_cleared: bool) -> vo
 		_set_detail_reset_hint_mode(1)
 
 
+func _is_any_modal_open() -> bool:
+	return (_rom_dirs_backdrop != null and _rom_dirs_backdrop.visible) \
+		or (_collections_backdrop != null and _collections_backdrop.visible)
+
+
 func _sync_modal_focus_traps() -> void:
-	var any_modal := _rom_dirs_backdrop.visible
+	var any_modal := _is_any_modal_open()
 	var bg_focus := Control.FOCUS_BEHAVIOR_DISABLED if any_modal else Control.FOCUS_BEHAVIOR_INHERITED
 	var bg_mouse := Control.MOUSE_BEHAVIOR_DISABLED if any_modal else Control.MOUSE_BEHAVIOR_INHERITED
 	_main_content.focus_behavior_recursive = bg_focus
 	_main_content.mouse_behavior_recursive = bg_mouse
+
+
+func _restore_main_view_focus() -> void:
+	if _view == BrowserView.CHALLENGES and is_instance_valid(_last_focused_challenge_btn):
+		_focus_silently(_last_focused_challenge_btn)
+	elif _view == BrowserView.GAMES and _games_grid.get_child_count() > 0:
+		var target_card: Control = _games_grid.get_child(0) as Control
+		for child in _games_grid.get_children():
+			if child is Button and child.has_meta("game_key") and str(child.get_meta("game_key")) == _last_focused_game_key:
+				target_card = child
+				break
+		if target_card != null:
+			_focus_silently(target_card)
+
+
+func _open_collections_modal() -> void:
+	AppState.play_ui_sfx("confirm")
+	_rebuild_collections_list()
+	_collections_backdrop.visible = true
+	_sync_modal_focus_traps()
+	_collections_done_btn.grab_focus()
+
+
+func _rebuild_collections_list() -> void:
+	if _collections_list == null:
+		return
+	for child in _collections_list.get_children():
+		_collections_list.remove_child(child)
+		child.queue_free()
+
+	var collections := AppState.storage.get_all_collections()
+	var active_dir := AppState.storage.get_challenge_directory()
+
+	for idx in range(collections.size()):
+		var col := collections[idx]
+		var is_active := (col.path == active_dir)
+
+		var card := PanelContainer.new()
+		card.name = "CollectionCard_%d" % idx
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var card_style := StyleBoxFlat.new()
+		card_style.bg_color = Color("#1d283b") if is_active else Color("#161a26")
+		card_style.border_color = Color("#5ce1e6") if is_active else Color("#2e354c")
+		card_style.set_border_width_all(2 if is_active else 1)
+		card_style.set_corner_radius_all(8)
+		card_style.set_content_margin_all(10)
+		card.add_theme_stylebox_override("panel", card_style)
+		_collections_list.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		card.add_child(row)
+
+		# Optional root icon.png (or crisp monogram fallback)
+		var icon_panel := PanelContainer.new()
+		icon_panel.custom_minimum_size = Vector2(52, 52)
+		icon_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var icon_style := StyleBoxFlat.new()
+		icon_style.bg_color = Color("#0e1018")
+		icon_style.border_color = Color("#313a54")
+		icon_style.set_border_width_all(1)
+		icon_style.set_corner_radius_all(6)
+		icon_style.set_content_margin_all(4)
+		icon_panel.add_theme_stylebox_override("panel", icon_style)
+		row.add_child(icon_panel)
+
+		if col.icon_texture != null:
+			var icon_rect := TextureRect.new()
+			icon_rect.name = "CollectionIcon"
+			icon_rect.custom_minimum_size = Vector2(44, 44)
+			icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			icon_rect.texture = col.icon_texture
+			icon_panel.add_child(icon_rect)
+		else:
+			var fallback_lbl := Label.new()
+			fallback_lbl.text = col.name.left(1).to_upper() if not col.name.is_empty() else "C"
+			fallback_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			fallback_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			fallback_lbl.add_theme_font_size_override("font_size", 22)
+			fallback_lbl.modulate = Color(0.55, 0.65, 0.82)
+			icon_panel.add_child(fallback_lbl)
+
+		# Text details: name, version, author, path
+		var info_col := VBoxContainer.new()
+		info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		info_col.add_theme_constant_override("separation", 2)
+		row.add_child(info_col)
+
+		var title_row := HBoxContainer.new()
+		title_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title_row.add_theme_constant_override("separation", 8)
+		info_col.add_child(title_row)
+
+		var name_lbl := Label.new()
+		name_lbl.name = "CollectionName"
+		name_lbl.text = col.name
+		name_lbl.clip_text = true
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.add_theme_font_size_override("font_size", 16)
+		name_lbl.add_theme_color_override("font_color", Color("#f2f5ff"))
+		title_row.add_child(name_lbl)
+
+		if not col.version.is_empty():
+			var ver_lbl := Label.new()
+			ver_lbl.name = "CollectionVersion"
+			ver_lbl.text = "v%s" % col.version if not col.version.to_lower().begins_with("v") else col.version
+			ver_lbl.add_theme_font_size_override("font_size", 12)
+			ver_lbl.add_theme_color_override("font_color", Color("#72efdd"))
+			title_row.add_child(ver_lbl)
+
+		if is_active:
+			var active_lbl := Label.new()
+			active_lbl.name = "CollectionActiveBadge"
+			active_lbl.text = "ACTIVE"
+			active_lbl.add_theme_font_size_override("font_size", 11)
+			active_lbl.add_theme_color_override("font_color", Color("#4ce07a"))
+			title_row.add_child(active_lbl)
+
+		var meta_parts: PackedStringArray = []
+		if not col.author.is_empty():
+			meta_parts.append("by %s" % col.author)
+		if col.is_default:
+			meta_parts.append("Default")
+		if not col.exists:
+			meta_parts.append("Folder not found")
+		if not meta_parts.is_empty():
+			var meta_lbl := Label.new()
+			meta_lbl.name = "CollectionMeta"
+			meta_lbl.text = " · ".join(meta_parts)
+			meta_lbl.clip_text = true
+			meta_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			meta_lbl.add_theme_font_size_override("font_size", 12)
+			meta_lbl.modulate = Color(1.0, 0.72, 0.45) if not col.exists else Color(0.75, 0.82, 0.94)
+			info_col.add_child(meta_lbl)
+
+		var path_lbl := Label.new()
+		path_lbl.name = "CollectionPath"
+		path_lbl.text = col.path
+		path_lbl.clip_text = true
+		path_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		path_lbl.add_theme_font_size_override("font_size", 11)
+		path_lbl.modulate = Color(0.56, 0.62, 0.74)
+		info_col.add_child(path_lbl)
+
+		# Action buttons
+		var btns := HBoxContainer.new()
+		btns.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		btns.add_theme_constant_override("separation", 6)
+		row.add_child(btns)
+
+		var col_path := col.path
+		var select_btn := Button.new()
+		select_btn.name = "SelectCollectionBtn_%d" % idx
+		select_btn.text = "Active" if is_active else "Select"
+		select_btn.disabled = is_active
+		select_btn.custom_minimum_size = Vector2(74, 30)
+		select_btn.pressed.connect(func() -> void: _select_collection(col_path))
+		btns.add_child(select_btn)
+
+		if not col.is_default:
+			var rm_btn := Button.new()
+			rm_btn.name = "RemoveCollectionBtn_%d" % idx
+			rm_btn.text = "Remove"
+			rm_btn.custom_minimum_size = Vector2(74, 30)
+			rm_btn.pressed.connect(func() -> void: _remove_collection(col_path))
+			btns.add_child(rm_btn)
+
+
+func _select_collection(dir_path: String) -> void:
+	AppState.play_ui_sfx("confirm")
+	AppState.storage.set_active_collection_directory(dir_path)
+	AppState.last_browser_game_key = ""
+	AppState.last_browser_challenge_id = ""
+	_last_focused_game_key = ""
+	_collections_backdrop.visible = false
+	_sync_modal_focus_traps()
+	if _view == BrowserView.CHALLENGES:
+		_show_games_view(false)
+	_refresh_challenges_only()
+	_restore_main_view_focus()
+
+
+func _remove_collection(dir_path: String) -> void:
+	var prev_active := AppState.storage.get_challenge_directory()
+	if not AppState.storage.remove_collection_directory(dir_path):
+		return
+	var new_active := AppState.storage.get_challenge_directory()
+	if prev_active != new_active:
+		AppState.last_browser_game_key = ""
+		AppState.last_browser_challenge_id = ""
+		_last_focused_game_key = ""
+		if _view == BrowserView.CHALLENGES:
+			_show_games_view(false)
+		_refresh_challenges_only()
+	_rebuild_collections_list()
+
+
+func _on_add_collection_folder_pressed() -> void:
+	var home := OS.get_environment("HOME")
+	if not home.is_empty():
+		_collection_dir_dialog.current_dir = home
+	_collection_dir_dialog.popup_centered_ratio(0.7)
+
+
+func _on_collection_dir_selected(dir_path: String) -> void:
+	AppState.storage.set_active_collection_directory(dir_path)
+	AppState.last_browser_game_key = ""
+	AppState.last_browser_challenge_id = ""
+	_last_focused_game_key = ""
+	if _view == BrowserView.CHALLENGES:
+		_show_games_view(false)
+	_refresh_challenges_only()
+	_rebuild_collections_list()
+
+
+func _close_collections_modal() -> void:
+	AppState.play_ui_sfx("back")
+	_collections_backdrop.visible = false
+	_sync_modal_focus_traps()
+	_restore_main_view_focus()
 
 
 func _on_play_selected_challenge() -> void:
@@ -1346,16 +1686,7 @@ func _close_rom_dirs_modal() -> void:
 	if _rom_dirs_dirty:
 		_rom_dirs_dirty = false
 		_refresh_all()
-	if _view == BrowserView.CHALLENGES and is_instance_valid(_last_focused_challenge_btn):
-		_focus_silently(_last_focused_challenge_btn)
-	elif _view == BrowserView.GAMES and _games_grid.get_child_count() > 0:
-		var target_card: Control = _games_grid.get_child(0) as Control
-		for child in _games_grid.get_children():
-			if child is Button and child.has_meta("game_key") and str(child.get_meta("game_key")) == _last_focused_game_key:
-				target_card = child
-				break
-		if target_card != null:
-			_focus_silently(target_card)
+	_restore_main_view_focus()
 
 
 func _on_top_back_pressed() -> void:
