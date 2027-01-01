@@ -1,0 +1,31 @@
+# Changelog
+
+All notable user-facing changes to SpeedRunner are documented in this file.
+
+## [1.2.0] - Unreleased
+
+- **Super Challenges (Playlists):** Support sequential multi-game playlists in `challenge-collection.yml` with a 2×2 composite icon of the first four challenges, a single timer that pauses between stages, medals, and leaderboards.
+- **Settings Screen:** Added a top-level **Settings** option on the main menu for language selection, per-console button remapping (**NES**, **SNES**, and **Game Boy** for both gamepad and keyboard), and checking for updates.
+- **Localization:** Added app UI localization (`English` and `Español`) and localized challenge manifest fields (`details.<locale>`, `message.<locale>`, `name.<locale>`) with automatic fallback to base fields.
+- **Unified Library & Challenge Creation:** Consolidated the standalone Create option into **Library Manager** (`Create Challenge` button on ROM cards), moved ROM folder management to a dedicated **ROM Config** tab, and added persistent tri-state `(Round)` / `[Square]` filename tag filters (include, exclude, ignore) discovered dynamically from your library.
+- **Version & Update Checker:** Displays the current version on the main menu and lets you check GitHub Releases for newer versions in Settings.
+- **New Install Formats:** Added Linux `.AppImage` and Windows installer packages alongside portable archives.
+
+## [1.1.0]
+
+- **Play Screen Layout & Controller Overlay:** Enforced centered integer canvas scaling with a 3-column Play layout and a live NES/SNES/GB controller button indicator.
+- **Challenge Collections & Git Support:** Added the **Change Collection** modal with `challenge-collection.yml` metadata and `icon.png` support, moved the default collection to `default_challenges/`, and added public Git repository cloning and one-click `Update` (`git pull`).
+- **Archive ROM Support:** Added non-recursive `.zip` and `.7z` peeking in both the ROM scanner and Create Challenge Studio.
+- **Faster ROM Browsing:** Moved ROM SHA-256 scanning to a background thread, added folder/first-letter filters and pagination in Library Manager, and eliminated lag on large ROM libraries.
+- **`prevent-win` Lose Effect:** Added a `prevent-win` lose-state mode with a desaturated screen washout, "Mission Failed" indicator, and audio cue so players can keep practicing before retrying.
+- **Per-Challenge Leaderboards (v2):** Keyed high scores by challenge path with full UTC ISO-8601 timestamps so cloned challenges track scores separately.
+- **Controller Navigation Polish:** Added `X` button shortcut on the Challenge Browser to focus and navigate top-bar actions with a controller.
+
+## [1.0.0]
+
+- Initial release of SpeedRunner for NES (`fceumm`), SNES (`snes9x`), and Game Boy/GBC (`gambatte`) via Libretro cores.
+- Main menu carousel, Game & Challenge Browser, millisecond timers, secret Gold/Silver/Bronze medals, beaten checkmarks, and local top-5 leaderboards.
+- RAM rule engine supporting `win-state`, `lose-state` (`fail` and live `rewind`), `cheer-state` effects, `latch-state` variables, frame delays, and `forgiveness-frames`.
+- Create Challenge Studio with live RAM search/watch, save-state capture and reuse, icon/banner capture, variable speed playback, and `.challenge` folder/zip export.
+- Library Manager for ROM folder scanning (matched by SHA-256) and in-app Libretro core downloads.
+- Controller-first navigation, Home button pause menu, menu background music, and UI sound effects.
