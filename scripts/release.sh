@@ -17,9 +17,11 @@ PLATFORMS_ARG=""
 VERSION=""
 GODOT_BIN="${GODOT_BIN:-}"
 SCONS_BIN="${SCONS_BIN:-}"
+APPIMAGETOOL_BIN="${APPIMAGETOOL_BIN:-}"
 SKIP_CLEAN=0
 SKIP_NATIVE=0
 NO_PACKAGE=0
+REQUIRE_INSTALLERS=0
 JOBS=""
 
 usage() {
@@ -27,16 +29,18 @@ usage() {
 Usage: scripts/release.sh [options]
 
 Options:
-  --platform <list>   Comma-separated target platform(s): linux, windows, macos, or all
-                      (default: auto-detected from host OS; on Linux includes windows if mingw-w64 is installed)
-  --version <X.Y.Z>   Override release version (default: read config/version from project.godot)
-  --godot <path>      Path to Godot 4.8+ executable (default: $GODOT_BIN or auto-detected)
-  --scons <path>      Path to scons executable (default: $SCONS_BIN, .venv/bin/scons, or PATH)
-  --skip-clean        Skip cleaning build/, dist/, and native object files before building
-  --skip-native       Skip compiling native GDExtension binaries (reuse existing addons/libretro/bin/)
-  --no-package        Skip packaging dist/ archives and SHA256SUMS.txt
-  -j, --jobs <N>      Parallel build jobs for SCons (default: CPU core count)
-  -h, --help          Show this help message
+  --platform <list>      Comma-separated target platform(s): linux, windows, macos, or all
+                         (default: auto-detected from host OS; on Linux includes windows if mingw-w64 is installed)
+  --version <X.Y.Z>      Override release version (default: read config/version from project.godot)
+  --godot <path>         Path to Godot 4.8+ executable (default: $GODOT_BIN or auto-detected)
+  --scons <path>         Path to scons executable (default: $SCONS_BIN, .venv/bin/scons, or PATH)
+  --appimagetool <path>  Path to appimagetool binary/AppImage for Linux .AppImage packaging
+  --require-installers   Fail if appimagetool (Linux) or makensis (Windows) is not available
+  --skip-clean           Skip cleaning build/, dist/, and native object files before building
+  --skip-native          Skip compiling native GDExtension binaries (reuse existing addons/libretro/bin/)
+  --no-package           Skip packaging dist/ archives, installers, and SHA256SUMS.txt
+  -j, --jobs <N>         Parallel build jobs for SCons (default: CPU core count)
+  -h, --help             Show this help message
 EOF
 }
 
@@ -57,6 +61,14 @@ while [[ $# -gt 0 ]]; do
     --scons)
       SCONS_BIN="$2"
       shift 2
+      ;;
+    --appimagetool)
+      APPIMAGETOOL_BIN="$2"
+      shift 2
+      ;;
+    --require-installers)
+      REQUIRE_INSTALLERS=1
+      shift
       ;;
     --skip-clean)
       SKIP_CLEAN=1
@@ -310,6 +322,95 @@ export_godot_target() {
   esac
 }
 
+detect_appimagetool() {
+  if [[ -n "$APPIMAGETOOL_BIN" && -x "$APPIMAGETOOL_BIN" ]]; then
+    echo "$APPIMAGETOOL_BIN"
+    return 0
+  fi
+  for cand in appimagetool appimagetool-x86_64.AppImage; do
+    if command -v "$cand" >/dev/null 2>&1; then
+      command -v "$cand"
+      return 0
+    fi
+  done
+  if [[ -x "$HOME/.cache/appimagetool/appimagetool-x86_64.AppImage" ]]; then
+    echo "$HOME/.cache/appimagetool/appimagetool-x86_64.AppImage"
+    return 0
+  fi
+  return 1
+}
+
+
+package_linux_appimage() {
+  local version="$1"
+  local tool=""
+  if ! tool="$(detect_appimagetool)"; then
+    if [[ "$REQUIRE_INSTALLERS" -eq 1 ]]; then
+      die "appimagetool not found (required by --require-installers). Pass --appimagetool or set APPIMAGETOOL_BIN."
+    fi
+    log "Skipping Linux AppImage (appimagetool not installed)."
+    return 0
+  fi
+
+  local appdir="$DIST_DIR/SpeedRunner.AppDir"
+  local out_appimage="$DIST_DIR/SpeedRunner-v${version}-x86_64.AppImage"
+  rm -rf "$appdir" "$out_appimage"
+  mkdir -p "$appdir/usr/bin" "$appdir/usr/share/icons/hicolor/scalable/apps"
+
+  cp -f "$BUILD_DIR/linux/"* "$appdir/usr/bin/"
+  cp -f "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$appdir/usr/bin/"
+  chmod +x "$appdir/usr/bin/SpeedRunner.x86_64"
+
+  cp -f "$ROOT_DIR/packaging/linux/speedrunner.desktop" "$appdir/speedrunner.desktop"
+  cp -f "$ROOT_DIR/icon.svg" "$appdir/speedrunner.svg"
+  cp -f "$ROOT_DIR/icon.svg" "$appdir/.DirIcon"
+  cp -f "$ROOT_DIR/icon.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/speedrunner.svg"
+
+  cat > "$appdir/AppRun" <<'APPEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+HERE="$(dirname "$(readlink -f "${0}")")"
+exec "$HERE/usr/bin/SpeedRunner.x86_64" "$@"
+APPEOF
+  chmod +x "$appdir/AppRun"
+
+  log "Packaging Linux AppImage with $tool..."
+  if [[ "$tool" == *.AppImage ]]; then
+    ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --appimage-extract-and-run "$appdir" "$out_appimage"
+  else
+    ARCH=x86_64 "$tool" "$appdir" "$out_appimage"
+  fi
+  rm -rf "$appdir"
+  [[ -f "$out_appimage" ]] || die "AppImage build did not produce $out_appimage"
+  chmod +x "$out_appimage"
+  log "Packaged $out_appimage"
+}
+
+
+package_windows_installer() {
+  local version="$1"
+  local stage_dir="$2"
+  if ! command -v makensis >/dev/null 2>&1; then
+    if [[ "$REQUIRE_INSTALLERS" -eq 1 ]]; then
+      die "makensis (NSIS) not found (required by --require-installers). Install nsis."
+    fi
+    log "Skipping Windows Installer (makensis/NSIS not installed)."
+    return 0
+  fi
+
+  local out_exe="$DIST_DIR/SpeedRunner-v${version}-windows-x86_64-setup.exe"
+  rm -f "$out_exe"
+  log "Building Windows Installer via NSIS -> $out_exe"
+  makensis -V2 \
+    -DVERSION="$version" \
+    -DSOURCE_DIR="$stage_dir" \
+    -DOUTFILE="$out_exe" \
+    "$ROOT_DIR/packaging/windows/speedrunner.nsi"
+  [[ -f "$out_exe" ]] || die "NSIS did not produce $out_exe"
+  log "Packaged $out_exe"
+}
+
+
 package_target() {
   local platform="$1"
   local version="$2"
@@ -329,6 +430,7 @@ package_target() {
       tar -C "$DIST_DIR" -czf "$archive" "$pkg_name"
       rm -rf "$stage_dir"
       log "Packaged $archive"
+      package_linux_appimage "$version"
       ;;
     windows)
       local pkg_name="SpeedRunner-v${version}-windows-x86_64"
@@ -344,8 +446,9 @@ package_target() {
       else
         python3 -c "import shutil; shutil.make_archive('$DIST_DIR/$pkg_name', 'zip', '$DIST_DIR', '$pkg_name')"
       fi
-      rm -rf "$stage_dir"
       log "Packaged $archive"
+      package_windows_installer "$version" "$stage_dir"
+      rm -rf "$stage_dir"
       ;;
     macos)
       local archive="$DIST_DIR/SpeedRunner-v${version}-macos-universal.zip"
@@ -361,7 +464,7 @@ write_checksums() {
   local files=()
   while IFS= read -r f; do
     files+=("$f")
-  done < <(find "$DIST_DIR" -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" \) -exec basename {} \; | sort)
+  done < <(find "$DIST_DIR" -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" -o -name "*.AppImage" -o -name "*-setup.exe" \) -exec basename {} \; | sort)
   [[ ${#files[@]} -gt 0 ]] || return
 
   if command -v sha256sum >/dev/null 2>&1; then

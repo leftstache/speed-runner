@@ -67,8 +67,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential zip unzip
-          if [[ "${{ matrix.platform }}" == "windows" ]]; then
-            sudo apt-get install -y mingw-w64
+          if [[ "${{ matrix.platform }}" == "linux" ]]; then
+            mkdir -p ~/.cache/appimagetool
+            curl -fSL -o ~/.cache/appimagetool/appimagetool-x86_64.AppImage \
+              "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+            chmod +x ~/.cache/appimagetool/appimagetool-x86_64.AppImage
+          elif [[ "${{ matrix.platform }}" == "windows" ]]; then
+            sudo apt-get install -y mingw-w64 nsis
             sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
             sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
           fi
@@ -130,14 +135,17 @@ jobs:
       - name: Build and package release (${{ matrix.platform }})
         shell: bash
         run: |
+          EXTRA_ARGS=()
           if [[ "${{ matrix.os }}" == "macos-14" ]]; then
             GODOT_BIN="$HOME/.cache/godot-ci/Godot.app/Contents/MacOS/Godot"
           else
             GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64"
+            EXTRA_ARGS+=(--require-installers)
           fi
           GODOT_BIN="$GODOT_BIN" ./scripts/release.sh \
             --platform "${{ matrix.platform }}" \
-            --version "${{ steps.meta.outputs.version }}"
+            --version "${{ steps.meta.outputs.version }}" \
+            "${EXTRA_ARGS[@]}"
 
       - name: Upload platform release artifact
         uses: actions/upload-artifact@v4
@@ -146,6 +154,8 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.AppImage
+            dist/*-setup.exe
           if-no-files-found: error
 
   publish-release:
@@ -174,17 +184,18 @@ jobs:
       - name: Generate combined SHA256SUMS.txt
         run: |
           cd release-assets
-          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          shopt -s nullglob
+          sha256sum *.tar.gz *.zip *.AppImage *-setup.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload artifacts to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          shopt -s nullglob
+          ASSETS=(release-assets/*.tar.gz release-assets/*.zip release-assets/*.AppImage release-assets/*-setup.exe release-assets/SHA256SUMS.txt)
           gh release upload "${{ steps.meta.outputs.tag }}" \
-            release-assets/*.tar.gz \
-            release-assets/*.zip \
-            release-assets/SHA256SUMS.txt \
+            "${ASSETS[@]}" \
             --repo "${{ github.repository }}" \
             --clobber
 

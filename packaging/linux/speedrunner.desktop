@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SpeedRunner
+GenericName=Retro Speedrun Challenges
+Comment=Play and create retro speedrunning challenges with Libretro cores
+Exec=SpeedRunner.x86_64
+Icon=speedrunner
+Categories=Game;Emulator;
+Terminal=false
+StartupWMClass=SpeedRunner
