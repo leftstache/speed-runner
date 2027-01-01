@@ -319,6 +319,14 @@ func _build_ui() -> void:
   hint.name = "ControlsHintRow"
   root.add_child(hint)
 
+  var version_lbl := Label.new()
+  version_lbl.name = "VersionLabel"
+  version_lbl.text = "v%s" % UpdateChecker.get_current_version()
+  version_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+  version_lbl.add_theme_font_size_override("font_size", 12)
+  version_lbl.modulate = Color(0.46, 0.52, 0.64)
+  root.add_child(version_lbl)
+
 
 func _make_chevron_button(symbol: String, delta: int) -> Button:
   var btn := Button.new()

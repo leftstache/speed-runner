@@ -10,6 +10,13 @@ var _footer_hint: HBoxContainer
 var _lang_heading: Label
 var _lang_hint: Label
 var _lang_buttons_box: HFlowContainer
+var _updates_heading: Label
+var _version_label: Label
+var _check_updates_btn: Button
+var _open_releases_btn: Button
+var _update_status_label: Label
+var _update_checker: UpdateChecker
+var _latest_release_url: String = UpdateChecker.RELEASES_PAGE_URL
 
 # Controls tab
 var _controls_hint: Label
@@ -30,6 +37,10 @@ var _chip_sel_hover_style: StyleBoxFlat
 
 func _ready() -> void:
   set_anchors_preset(Control.PRESET_FULL_RECT)
+  _update_checker = UpdateChecker.new()
+  _update_checker.name = "UpdateChecker"
+  _update_checker.check_completed.connect(_on_update_check_completed)
+  add_child(_update_checker)
   _init_styles()
   _build_ui()
   AppState.fade_in_menu_bgm()
@@ -199,6 +210,47 @@ func _build_general_tab() -> void:
   _lang_buttons_box.add_theme_constant_override("v_separation", 8)
   lang_vbox.add_child(_lang_buttons_box)
 
+  # Updates card
+  var updates_card := _make_card_panel("#181a24", "#2e3347")
+  vbox.add_child(updates_card)
+
+  var upd_vbox := VBoxContainer.new()
+  upd_vbox.add_theme_constant_override("separation", 8)
+  updates_card.add_child(upd_vbox)
+
+  _updates_heading = Label.new()
+  _updates_heading.add_theme_font_size_override("font_size", 17)
+  upd_vbox.add_child(_updates_heading)
+
+  _version_label = Label.new()
+  _version_label.name = "CurrentVersionLabel"
+  _version_label.add_theme_font_size_override("font_size", 13)
+  _version_label.modulate = Color(0.75, 0.82, 0.92)
+  upd_vbox.add_child(_version_label)
+
+  var upd_actions := HBoxContainer.new()
+  upd_actions.add_theme_constant_override("separation", 10)
+  upd_vbox.add_child(upd_actions)
+
+  _check_updates_btn = Button.new()
+  _check_updates_btn.name = "CheckUpdatesButton"
+  _check_updates_btn.custom_minimum_size = Vector2(170, 34)
+  _check_updates_btn.pressed.connect(_on_check_updates_pressed)
+  upd_actions.add_child(_check_updates_btn)
+
+  _open_releases_btn = Button.new()
+  _open_releases_btn.name = "OpenReleasesButton"
+  _open_releases_btn.custom_minimum_size = Vector2(170, 34)
+  _open_releases_btn.pressed.connect(_on_open_releases_pressed)
+  upd_actions.add_child(_open_releases_btn)
+
+  _update_status_label = Label.new()
+  _update_status_label.name = "UpdateStatusLabel"
+  _update_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+  _update_status_label.add_theme_font_size_override("font_size", 13)
+  _update_status_label.visible = false
+  upd_vbox.add_child(_update_status_label)
+
 
 func _build_controls_tab() -> void:
   var tab_margin := MarginContainer.new()
@@ -262,6 +314,10 @@ func _refresh_all() -> void:
 
   _lang_heading.text = AppState.t("settings.language_heading")
   _lang_hint.text = AppState.t("settings.language_hint")
+  _updates_heading.text = AppState.t("settings.updates_heading")
+  _version_label.text = AppState.t("settings.current_version", [UpdateChecker.get_current_version()])
+  _check_updates_btn.text = AppState.t("settings.check_updates")
+  _open_releases_btn.text = AppState.t("settings.open_releases_page")
   _controls_hint.text = AppState.t("settings.controls_hint")
   _reset_console_btn.text = AppState.t("settings.reset_defaults")
 
@@ -394,6 +450,44 @@ func _on_reset_console_pressed() -> void:
   AppState.play_ui_sfx("back")
   AppState.storage.reset_console_button_mappings(_selected_console)
   _rebuild_bindings_list()
+
+
+func _on_check_updates_pressed() -> void:
+  if _update_checker == null or _update_checker.is_checking():
+    return
+  AppState.play_ui_sfx("confirm")
+  _check_updates_btn.disabled = true
+  _update_status_label.visible = true
+  _update_status_label.modulate = Color(0.68, 0.86, 1.0)
+  _update_status_label.text = AppState.t("settings.checking_updates")
+  _update_checker.check_for_updates()
+
+
+func _on_update_check_completed(result: Dictionary) -> void:
+  _check_updates_btn.disabled = false
+  _update_status_label.visible = true
+  var rel_url := str(result.get("release_url", UpdateChecker.RELEASES_PAGE_URL))
+  if not rel_url.is_empty():
+    _latest_release_url = rel_url
+
+  if not bool(result.get("ok", false)):
+    _update_status_label.modulate = Color(1.0, 0.62, 0.55)
+    _update_status_label.text = AppState.t("settings.update_error", [str(result.get("error", "Unknown error"))])
+    return
+
+  var latest := str(result.get("latest_version", UpdateChecker.get_current_version()))
+  var current := str(result.get("current_version", UpdateChecker.get_current_version()))
+  if bool(result.get("update_available", false)):
+    _update_status_label.modulate = Color(0.45, 0.95, 0.68)
+    _update_status_label.text = AppState.t("settings.update_available", [latest, current])
+  else:
+    _update_status_label.modulate = Color(0.75, 0.86, 0.96)
+    _update_status_label.text = AppState.t("settings.up_to_date", [latest])
+
+
+func _on_open_releases_pressed() -> void:
+  AppState.play_ui_sfx("confirm")
+  OS.shell_open(_latest_release_url)
 
 
 func _on_back_pressed() -> void:

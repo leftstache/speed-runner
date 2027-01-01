@@ -264,6 +264,13 @@ func _run_settings_and_bindings_tests() -> Dictionary:
   if FileAccess.file_exists(tmp_path):
     DirAccess.remove_absolute(tmp_path)
 
+  # UpdateChecker semver comparisons & current version lookup
+  check.call("current_version_non_empty", not UpdateChecker.get_current_version().is_empty())
+  check.call("semver_newer_minor", UpdateChecker.is_newer_version("v1.3.0", "1.2.0"))
+  check.call("semver_newer_double_digit", UpdateChecker.is_newer_version("1.10.0", "1.2.0"))
+  check.call("semver_equal", UpdateChecker.compare_versions("v1.2.0", "1.2.0") == 0 and not UpdateChecker.is_newer_version("v1.2.0", "1.2.0"))
+  check.call("semver_older", not UpdateChecker.is_newer_version("1.1.9", "1.2.0"))
+
   return {
     "passed": int(state["passed"]),
     "failed": (state["failures"] as Array).size(),
