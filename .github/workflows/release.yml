@@ -35,7 +35,7 @@ jobs:
           - platform: windows
             os: ubuntu-latest
           - platform: macos
-            os: macos-14
+            os: macos-latest
 
     runs-on: ${{ matrix.os }}
 
@@ -80,7 +80,7 @@ jobs:
           python3 -m pip install --upgrade scons
 
       - name: Install macOS build dependencies
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-latest'
         run: |
           python3 -m pip install --upgrade scons
 
@@ -109,7 +109,7 @@ jobs:
           rm -rf /tmp/templates.tpz /tmp/godot_templates
 
       - name: Cache Godot binary and export templates (macOS host)
-        if: matrix.os == 'macos-14'
+        if: matrix.os == 'macos-latest'
         id: cache-godot-macos
         uses: actions/cache@v4
         with:
@@ -119,7 +119,7 @@ jobs:
           key: godot-${{ env.GODOT_VERSION }}-macos-universal
 
       - name: Install Godot ${{ env.GODOT_VERSION }} and export templates (macOS host)
-        if: matrix.os == 'macos-14' && steps.cache-godot-macos.outputs.cache-hit != 'true'
+        if: matrix.os == 'macos-latest' && steps.cache-godot-macos.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.cache/godot-ci "$HOME/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}"
           curl -fSL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_macos.universal.zip"
@@ -136,7 +136,7 @@ jobs:
         shell: bash
         run: |
           EXTRA_ARGS=()
-          if [[ "${{ matrix.os }}" == "macos-14" ]]; then
+          if [[ "${{ matrix.os }}" == "macos-latest" ]]; then
             GODOT_BIN="$HOME/.cache/godot-ci/Godot.app/Contents/MacOS/Godot"
           else
             GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64"
