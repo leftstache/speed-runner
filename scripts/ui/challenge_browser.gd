@@ -219,14 +219,14 @@ func _build_ui() -> void:
 
   _back_btn = Button.new()
   _back_btn.name = "BackButton"
-  _back_btn.text = "← Menu"
+  _back_btn.text = AppState.t("browser.back_menu")
   _back_btn.focus_mode = Control.FOCUS_NONE
   _back_btn.pressed.connect(_on_top_back_pressed)
   top_bar.add_child(_back_btn)
 
   _header_title = Label.new()
   _header_title.name = "HeaderTitle"
-  _header_title.text = "Select a Game"
+  _header_title.text = AppState.t("browser.select_game")
   _header_title.add_theme_font_size_override("font_size", 22)
   _header_title.clip_text = true
   _header_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -246,36 +246,36 @@ func _build_ui() -> void:
 
   var change_collection_btn := Button.new()
   change_collection_btn.name = "ChangeCollectionButton"
-  change_collection_btn.text = "Change Collection"
+  change_collection_btn.text = AppState.t("browser.change_collection")
   change_collection_btn.focus_mode = Control.FOCUS_NONE
   change_collection_btn.pressed.connect(_open_collections_modal)
   top_bar.add_child(change_collection_btn)
 
   var rom_dirs_btn := Button.new()
   rom_dirs_btn.name = "RomFoldersButton"
-  rom_dirs_btn.text = "ROMs"
+  rom_dirs_btn.text = AppState.t("browser.roms")
   rom_dirs_btn.focus_mode = Control.FOCUS_NONE
   rom_dirs_btn.pressed.connect(func() -> void: _open_rom_dirs_modal(false))
   top_bar.add_child(rom_dirs_btn)
 
   var library_btn := Button.new()
   library_btn.name = "LibraryButton"
-  library_btn.text = "Cores"
+  library_btn.text = AppState.t("browser.cores")
   library_btn.focus_mode = Control.FOCUS_NONE
   library_btn.pressed.connect(_on_open_library)
   top_bar.add_child(library_btn)
 
   var open_dir_btn := Button.new()
   open_dir_btn.name = "OpenChallengeDirButton"
-  open_dir_btn.text = "Folder"
-  open_dir_btn.tooltip_text = "Open Challenge Directory"
+  open_dir_btn.text = AppState.t("browser.folder")
+  open_dir_btn.tooltip_text = AppState.t("browser.folder_tooltip")
   open_dir_btn.focus_mode = Control.FOCUS_NONE
   open_dir_btn.pressed.connect(_on_open_challenge_dir)
   top_bar.add_child(open_dir_btn)
 
   var refresh_btn := Button.new()
   refresh_btn.name = "RefreshButton"
-  refresh_btn.text = "Refresh"
+  refresh_btn.text = AppState.t("browser.refresh")
   refresh_btn.focus_mode = Control.FOCUS_NONE
   refresh_btn.pressed.connect(_refresh_all)
   top_bar.add_child(refresh_btn)
@@ -321,7 +321,7 @@ func _build_ui() -> void:
   games_holder.add_child(_games_grid)
 
   _games_footer_hint = ButtonIcon.build_prompt_row(
-    ["@dpad", "Browse", "·", "@a", "Open", "·", "@x", "Top Bar", "·", "@b", "Menu"],
+    ["@dpad", AppState.t("common.browse"), "·", "@a", AppState.t("common.open"), "·", "@x", AppState.t("browser.top_bar"), "·", "@b", AppState.t("common.menu")],
     18.0,
     12,
     Color(0.58, 0.64, 0.76),
@@ -470,7 +470,7 @@ func _build_ui() -> void:
   detail_vbox.add_child(_detail_medals_row)
 
   var lb_heading := Label.new()
-  lb_heading.text = "High Scores (Top 5)"
+  lb_heading.text = AppState.t("browser.leaderboard")
   lb_heading.add_theme_font_size_override("font_size", 15)
   lb_heading.modulate = Color(0.9, 0.92, 0.98)
   detail_vbox.add_child(lb_heading)
@@ -502,7 +502,7 @@ func _build_ui() -> void:
   right_outer.add_child(footer)
 
   var nav_hint := ButtonIcon.build_prompt_row(
-    ["@dpad_ud", "Select", "·", "@a", "Play", "·", "@x", "Top Bar", "·", "@b", "Back", "·", "Hold", "@select", "Fast"],
+    ["@dpad_ud", AppState.t("common.select"), "·", "@a", AppState.t("common.play"), "·", "@x", AppState.t("browser.top_bar"), "·", "@b", AppState.t("common.back"), "·", AppState.t("browser.hold"), "@select", AppState.t("browser.fast")],
     17.0,
     12,
     Color(0.58, 0.64, 0.76),
@@ -515,7 +515,7 @@ func _build_ui() -> void:
 
   _detail_play_btn = Button.new()
   _detail_play_btn.name = "DetailPlayButton"
-  _detail_play_btn.text = "▶  Play Challenge"
+  _detail_play_btn.text = AppState.t("browser.play_challenge")
   _detail_play_btn.custom_minimum_size = Vector2(170, 40)
   _detail_play_btn.focus_mode = Control.FOCUS_ALL
   var play_style := StyleBoxFlat.new()
@@ -658,7 +658,7 @@ func _build_collections_modal() -> void:
 
   var add_btn := Button.new()
   add_btn.name = "AddCollectionFolderButton"
-  add_btn.text = "+ Add Folder..."
+  add_btn.text = AppState.t("browser.add_folder")
   add_btn.pressed.connect(_on_add_collection_folder_pressed)
   header.add_child(add_btn)
 
@@ -666,7 +666,7 @@ func _build_collections_modal() -> void:
   hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
   hint.add_theme_font_size_override("font_size", 12)
   hint.modulate = Color(0.72, 0.78, 0.88)
-  hint.text = "Select a collection, add a local folder, or clone a public Git repository URL. Optional challenge-collection.yml (name, version, author) and icon.png are displayed automatically."
+  hint.text = AppState.t("browser.collections_hint")
   vbox.add_child(hint)
 
   # Clone from public Git repository URL row
@@ -676,7 +676,7 @@ func _build_collections_modal() -> void:
 
   _collection_git_url_edit = LineEdit.new()
   _collection_git_url_edit.name = "CollectionGitUrlEdit"
-  _collection_git_url_edit.placeholder_text = "Git repo URL (e.g. https://github.com/NAME/REPO)"
+  _collection_git_url_edit.placeholder_text = AppState.t("browser.git_url_placeholder")
   _collection_git_url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
   _collection_git_url_edit.clear_button_enabled = true
   _collection_git_url_edit.text_submitted.connect(func(_t: String) -> void: _on_clone_collection_pressed())
@@ -684,7 +684,7 @@ func _build_collections_modal() -> void:
 
   _collection_git_clone_btn = Button.new()
   _collection_git_clone_btn.name = "CloneCollectionButton"
-  _collection_git_clone_btn.text = "Clone Repo"
+  _collection_git_clone_btn.text = AppState.t("browser.clone_repo")
   _collection_git_clone_btn.custom_minimum_size = Vector2(104, 32)
   _collection_git_clone_btn.pressed.connect(_on_clone_collection_pressed)
   git_row.add_child(_collection_git_clone_btn)
@@ -716,7 +716,7 @@ func _build_collections_modal() -> void:
 
   _collections_done_btn = Button.new()
   _collections_done_btn.name = "CollectionsDoneButton"
-  _collections_done_btn.text = "Done"
+  _collections_done_btn.text = AppState.t("common.done")
   _collections_done_btn.custom_minimum_size = Vector2(100, 34)
   _collections_done_btn.pressed.connect(_close_collections_modal)
   actions.add_child(_collections_done_btn)
@@ -774,26 +774,26 @@ func _update_summary_label() -> void:
   if AppState.is_rom_scan_in_progress():
     var prog := AppState.get_rom_scan_progress()
     if prog.y > 0:
-      _summary_label.text = "%s%d game(s) · %d challenge(s) · Scanning ROMs (%d/%d)..." % [
+      _summary_label.text = AppState.t("browser.summary_scanning_progress", [
         col_prefix,
         _game_groups.size(),
         _challenges.size(),
         prog.x,
         prog.y,
-      ]
+      ])
     else:
-      _summary_label.text = "%s%d game(s) · %d challenge(s) · Scanning ROMs..." % [
+      _summary_label.text = AppState.t("browser.summary_scanning", [
         col_prefix,
         _game_groups.size(),
         _challenges.size(),
-      ]
+      ])
   else:
-    _summary_label.text = "%s%d game(s) · %d challenge(s) · %d ROM(s)" % [
+    _summary_label.text = AppState.t("browser.summary_ready", [
       col_prefix,
       _game_groups.size(),
       _challenges.size(),
       AppState.rom_library.get_rom_count(),
-    ]
+    ])
 
 
 func _on_rom_scan_started() -> void:
@@ -895,7 +895,7 @@ func _rebuild_game_groups() -> void:
       var pl_group := {
         "key": PLAYLISTS_GROUP_KEY,
         "is_playlists": true,
-        "title": "Super Challenges",
+        "title": AppState.t("browser.super_challenges"),
         "core": "PLAYLIST",
         "rom_sha256": "",
         "rom_description": "",
@@ -1003,7 +1003,7 @@ func _populate_games_grid() -> void:
 
   if _game_groups.is_empty():
     _games_empty_label.visible = true
-    _games_empty_label.text = "No challenges found in:\n%s\n\nDrop .challenge files there and click Refresh, or press X for Change Collection." % AppState.storage.get_challenge_directory()
+    _games_empty_label.text = AppState.t("browser.no_challenges_found", [AppState.storage.get_challenge_directory()])
     if _view == BrowserView.GAMES and not _is_any_modal_open():
       _enter_top_bar_focus(false)
     return
@@ -1047,14 +1047,14 @@ func _create_game_card(grp: Dictionary) -> Button:
       var first_pl: Dictionary = pl_entries[0]
       first_icon_tex = first_pl.get("icon_texture", null)
       first_cover_tex = first_icon_tex
-    count_str = "%d Super Challenge%s" % [pl_entries.size(), "" if pl_entries.size() == 1 else "s"]
-    plat_str = "MULTI-GAME"
+    count_str = AppState.t("browser.super_count_one" if pl_entries.size() == 1 else "browser.super_count_many", [pl_entries.size()])
+    plat_str = AppState.t("browser.multi_game")
   else:
     var challenges: Array[ChallengeData] = grp["challenges"]
     var first_ch: ChallengeData = challenges[0]
     first_icon_tex = first_ch.icon_texture
     first_cover_tex = first_ch.banner_texture if first_ch.banner_texture != null else first_ch.icon_texture
-    count_str = "%d Challenge%s" % [challenges.size(), "" if challenges.size() == 1 else "s"]
+    count_str = AppState.t("browser.challenge_count_one" if challenges.size() == 1 else "browser.challenge_count_many", [challenges.size()])
     plat_str = _format_platform_badge(str(grp["core"]))
 
   var btn := Button.new()
@@ -1146,7 +1146,7 @@ func _create_game_card(grp: Dictionary) -> Button:
   sub_lbl.add_theme_font_size_override("font_size", 12)
   sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
   if is_missing:
-    sub_lbl.text = "%s · %s · Missing ROM" % [plat_str, count_str]
+    sub_lbl.text = "%s · %s · %s" % [plat_str, count_str, AppState.t("browser.missing_rom")]
     sub_lbl.modulate = Color(1.0, 0.72, 0.45)
   else:
     sub_lbl.text = "%s · %s" % [plat_str, count_str]
@@ -1179,8 +1179,8 @@ func _show_games_view(play_back_sfx: bool = true) -> void:
   _selected_playlist_entry = {}
   AppState.last_browser_game_key = ""
   AppState.last_browser_challenge_id = ""
-  _back_btn.text = "← Menu"
-  _header_title.text = "Select a Game"
+  _back_btn.text = AppState.t("browser.back_menu")
+  _header_title.text = AppState.t("browser.select_game")
   _games_scroll.visible = true
   if _games_footer_hint != null:
     _games_footer_hint.visible = true
@@ -1195,7 +1195,7 @@ func _open_game_challenges(grp: Dictionary, select_challenge_id: String = "") ->
   _last_focused_game_key = _active_game_key
   AppState.last_browser_game_key = _active_game_key
 
-  _back_btn.text = "← Games"
+  _back_btn.text = AppState.t("browser.back_games")
   _header_title.text = str(grp["title"])
   _games_scroll.visible = false
   if _games_footer_hint != null:
@@ -1381,22 +1381,22 @@ func _update_row_sub_label(sub_lbl: Label, row_medal: MedalBadge, check_overlay:
   if check_overlay != null:
     check_overlay.visible = challenge.is_valid() and not best.is_empty()
   if not challenge.is_valid():
-    sub_lbl.text = "Invalid manifest"
+    sub_lbl.text = AppState.t("browser.invalid_manifest")
     sub_lbl.modulate = Color(1.0, 0.55, 0.55)
     row_medal.set_medal("")
     return
   if matched_rom.is_empty():
-    sub_lbl.text = "ROM Missing"
+    sub_lbl.text = AppState.t("browser.rom_missing")
     sub_lbl.modulate = Color(1.0, 0.72, 0.45)
     row_medal.set_medal("")
     return
   if best.is_empty():
-    sub_lbl.text = "No times yet"
+    sub_lbl.text = AppState.t("browser.no_times_yet")
     sub_lbl.modulate = Color(0.62, 0.68, 0.78)
     row_medal.set_medal("")
   else:
     var best_ms := int(best[0].get("time_ms", 0))
-    sub_lbl.text = "Best: %s" % UserStorage.format_time_ms(best_ms)
+    sub_lbl.text = AppState.t("browser.best_time", [UserStorage.format_time_ms(best_ms)])
     sub_lbl.modulate = Color(0.45, 0.92, 0.68)
     row_medal.set_medal(challenge.get_medal_for_time_ms(best_ms))
 
@@ -1537,23 +1537,24 @@ func _update_playlist_row_sub_label(sub_lbl: Label, row_medal: MedalBadge, check
   var missing_roms: Array = pl_entry.get("missing_roms", [])
   var invalid_ch: Array = pl_entry.get("invalid_challenges", [])
   if not missing_refs.is_empty() or not invalid_ch.is_empty():
-    sub_lbl.text = "Missing/Invalid Challenge"
+    sub_lbl.text = AppState.t("browser.missing_invalid_challenge")
     sub_lbl.modulate = Color(1.0, 0.55, 0.55)
     row_medal.set_medal("")
     return
   if not missing_roms.is_empty():
-    sub_lbl.text = "Missing ROM (%d)" % missing_roms.size()
+    sub_lbl.text = AppState.t("browser.missing_rom_count", [missing_roms.size()])
     sub_lbl.modulate = Color(1.0, 0.72, 0.45)
     row_medal.set_medal("")
     return
   if best.is_empty():
     var stage_count := (pl_entry.get("challenges", []) as Array).size()
-    sub_lbl.text = "%d Stage%s · No times yet" % [stage_count, "" if stage_count == 1 else "s"]
+    var stage_lbl := AppState.t("browser.stage_count_one" if stage_count == 1 else "browser.stage_count_many", [stage_count])
+    sub_lbl.text = AppState.t("browser.stage_no_times", [stage_lbl])
     sub_lbl.modulate = Color(0.62, 0.68, 0.78)
     row_medal.set_medal("")
   else:
     var best_ms := int(best[0].get("time_ms", 0))
-    sub_lbl.text = "Best: %s" % UserStorage.format_time_ms(best_ms)
+    sub_lbl.text = AppState.t("browser.best_time", [UserStorage.format_time_ms(best_ms)])
     sub_lbl.modulate = Color(0.45, 0.92, 0.68)
     row_medal.set_medal(pl.get_medal_for_time_ms(best_ms))
 
@@ -1583,21 +1584,22 @@ func _select_playlist_for_detail(pl_entry: Dictionary, source_btn: Button) -> vo
     var p := _format_platform_badge(ch.core)
     if not p.is_empty() and not platforms.has(p):
       platforms.append(p)
-  var plat_summary := " / ".join(platforms) if not platforms.is_empty() else "Super Challenge"
-  _detail_core_badge.text = "%d Stage%s · %s" % [challenges.size(), "" if challenges.size() == 1 else "s", plat_summary]
+  var plat_summary := " / ".join(platforms) if not platforms.is_empty() else AppState.t("browser.super_challenge")
+  var stage_lbl := AppState.t("browser.stage_count_one" if challenges.size() == 1 else "browser.stage_count_many", [challenges.size()])
+  _detail_core_badge.text = "%s · %s" % [stage_lbl, plat_summary]
   _detail_limit_badge.visible = false
 
   var desc_lines: PackedStringArray = []
   if not pl.details.is_empty():
     desc_lines.append(pl.details)
     desc_lines.append("")
-  desc_lines.append("Stages:")
+  desc_lines.append(AppState.t("browser.stages_heading"))
   for i in range(challenges.size()):
     var ch := challenges[i]
     desc_lines.append("%d. %s" % [i + 1, _get_challenge_display_name(ch)])
   if not missing_refs.is_empty():
     for mref in missing_refs:
-      desc_lines.append("• Missing: %s" % str(mref))
+      desc_lines.append(AppState.t("browser.stage_missing", [str(mref)]))
   _detail_details.text = "\n".join(desc_lines)
 
   var rom_style := StyleBoxFlat.new()
@@ -1608,27 +1610,27 @@ func _select_playlist_for_detail(pl_entry: Dictionary, source_btn: Button) -> vo
   if not missing_refs.is_empty():
     rom_style.bg_color = Color("#3a1b1f")
     rom_style.border_color = Color("#e05252")
-    _detail_rom_label.text = "Missing challenge(s): %s" % ", ".join(PackedStringArray(missing_refs))
+    _detail_rom_label.text = AppState.t("browser.missing_challenges_detail", [", ".join(PackedStringArray(missing_refs))])
     _detail_play_btn.disabled = true
   elif not invalid_ch.is_empty():
     rom_style.bg_color = Color("#3a1b1f")
     rom_style.border_color = Color("#e05252")
-    _detail_rom_label.text = "Invalid challenge(s): %s" % ", ".join(PackedStringArray(invalid_ch))
+    _detail_rom_label.text = AppState.t("browser.invalid_challenges_detail", [", ".join(PackedStringArray(invalid_ch))])
     _detail_play_btn.disabled = true
   elif not missing_roms.is_empty():
     rom_style.bg_color = Color("#352218")
     rom_style.border_color = Color("#e08b4f")
-    _detail_rom_label.text = "Missing ROM(s): %s" % ", ".join(PackedStringArray(missing_roms))
+    _detail_rom_label.text = AppState.t("browser.missing_roms_detail", [", ".join(PackedStringArray(missing_roms))])
     _detail_play_btn.disabled = true
   elif not ready:
     rom_style.bg_color = Color("#3a1b1f")
     rom_style.border_color = Color("#e05252")
-    _detail_rom_label.text = "Super Challenge has no playable challenges."
+    _detail_rom_label.text = AppState.t("browser.super_no_playable")
     _detail_play_btn.disabled = true
   else:
     rom_style.bg_color = Color("#162920")
     rom_style.border_color = Color("#3c9e64")
-    _detail_rom_label.text = "All %d stage ROM(s) ready" % challenges.size()
+    _detail_rom_label.text = AppState.t("browser.all_stage_roms_ready", [challenges.size()])
     _detail_play_btn.disabled = false
 
   _detail_rom_panel.add_theme_stylebox_override("panel", rom_style)
@@ -1672,11 +1674,11 @@ func _select_challenge_for_detail(challenge: ChallengeData, matched_rom: String,
   _detail_title.text = challenge.name if not challenge.name.is_empty() else challenge.id
   _detail_core_badge.text = "%s (%s)" % [_format_platform_badge(challenge.core), challenge.core]
   if challenge.has_time_limit():
-    _detail_limit_badge.text = "·  Time Limit: %s" % UserStorage.format_time_ms(int(round(challenge.time_limit_seconds * 1000.0)))
+    _detail_limit_badge.text = AppState.t("browser.time_limit_badge", [UserStorage.format_time_ms(int(round(challenge.time_limit_seconds * 1000.0)))])
     _detail_limit_badge.visible = true
   else:
     _detail_limit_badge.visible = false
-  _detail_details.text = challenge.details if not challenge.details.is_empty() else "No description provided."
+  _detail_details.text = challenge.details if not challenge.details.is_empty() else AppState.t("browser.no_description")
 
   var rom_style := StyleBoxFlat.new()
   rom_style.set_corner_radius_all(6)
@@ -1686,27 +1688,27 @@ func _select_challenge_for_detail(challenge: ChallengeData, matched_rom: String,
   if not challenge.is_valid():
     rom_style.bg_color = Color("#3a1b1f")
     rom_style.border_color = Color("#e05252")
-    _detail_rom_label.text = "Challenge error: %s" % challenge.load_error
+    _detail_rom_label.text = AppState.t("browser.challenge_error", [challenge.load_error])
     _detail_play_btn.disabled = true
   elif matched_rom.is_empty():
     rom_style.bg_color = Color("#352218")
     rom_style.border_color = Color("#e08b4f")
-    _detail_rom_label.text = "Missing ROM: %s\nSHA-256: %s" % [
+    _detail_rom_label.text = AppState.t("browser.missing_rom_detail", [
       challenge.rom_description,
       challenge.rom_sha256,
-    ]
+    ])
     _detail_play_btn.disabled = true
   else:
     rom_style.bg_color = Color("#162920")
     rom_style.border_color = Color("#3c9e64")
     var rom_parsed := RomLibrary.parse_rom_path(matched_rom)
     if bool(rom_parsed["is_archive"]):
-      _detail_rom_label.text = "ROM Ready: %s (in %s)" % [
+      _detail_rom_label.text = AppState.t("browser.rom_ready_archive", [
         str(rom_parsed["display_filename"]),
         str(rom_parsed["archive_path"]).get_file(),
-      ]
+      ])
     else:
-      _detail_rom_label.text = "ROM Ready: %s" % matched_rom.get_file()
+      _detail_rom_label.text = AppState.t("browser.rom_ready", [matched_rom.get_file()])
     _detail_play_btn.disabled = false
 
   _detail_rom_panel.add_theme_stylebox_override("panel", rom_style)
@@ -1770,7 +1772,7 @@ func _set_detail_reset_hint_mode(mode: int) -> void:
   if mode == 1:
     ButtonIcon.populate_prompt_row(
       _detail_reset_hint,
-      ["Hold", "@l", "+", "@r", "to reset all scores"],
+      [AppState.t("browser.hold"), "@l", "+", "@r", AppState.t("browser.hold_reset_scores")],
       16.0,
       11,
       Color(0.62, 0.68, 0.78)
@@ -1778,7 +1780,7 @@ func _set_detail_reset_hint_mode(mode: int) -> void:
   else:
     ButtonIcon.populate_prompt_row(
       _detail_reset_hint,
-      ["Keep holding", "@l", "+", "@r", "to clear scores..."],
+      [AppState.t("browser.hold"), "@l", "+", "@r", AppState.t("browser.keep_holding_clear")],
       16.0,
       11,
       Color(1.0, 0.65, 0.45)
@@ -1791,7 +1793,7 @@ func _refresh_detail_leaderboard(challenge_key: String, just_cleared: bool) -> v
   var top_times := AppState.storage.get_top_times(challenge_key, 5)
   if top_times.is_empty():
     var none_lbl := Label.new()
-    none_lbl.text = "Scores cleared!" if just_cleared else "No times recorded yet."
+    none_lbl.text = AppState.t("browser.scores_cleared") if just_cleared else AppState.t("browser.no_times_recorded")
     none_lbl.modulate = Color(1.0, 0.75, 0.5) if just_cleared else Color(0.62, 0.68, 0.78)
     _detail_leaderboard_box.add_child(none_lbl)
     _set_detail_reset_hint_mode(0)
@@ -2309,9 +2311,9 @@ func _open_rom_dirs_modal(is_first_run: bool) -> void:
   if not is_first_run:
     AppState.play_ui_sfx("confirm")
   if is_first_run:
-    _rom_dirs_hint.text = "Welcome! Choose the folder(s) where your ROMs are located so SpeedRunner can match them to challenges by SHA-256."
+    _rom_dirs_hint.text = AppState.t("browser.rom_dirs_first_run")
   else:
-    _rom_dirs_hint.text = "Manage the folders scanned for ROMs. SHA-256 hashes are cached locally."
+    _rom_dirs_hint.text = AppState.t("browser.rom_dirs_hint")
   _rebuild_rom_dirs_list()
   _rom_dirs_backdrop.visible = true
   _sync_modal_focus_traps()
@@ -2325,7 +2327,7 @@ func _rebuild_rom_dirs_list() -> void:
   var dirs := AppState.storage.get_rom_directories()
   if dirs.is_empty():
     var empty := Label.new()
-    empty.text = "(No ROM folders configured yet)"
+    empty.text = AppState.t("browser.no_rom_dirs")
     empty.modulate = Color(0.85, 0.72, 0.5)
     _rom_dirs_list.add_child(empty)
     return

@@ -25,6 +25,7 @@ func _load_settings() -> void:
     "challenge_directory": default_dir,
     "collection_directories": [],
     "rom_tag_filters": {},
+    "locale": "en",
   }
   if not FileAccess.file_exists(settings_path):
     return
@@ -35,6 +36,8 @@ func _load_settings() -> void:
       _settings["rom_directories"] = parsed["rom_directories"]
     if parsed.has("collection_directories") and parsed["collection_directories"] is Array:
       _settings["collection_directories"] = parsed["collection_directories"]
+    if parsed.has("locale") and not str(parsed["locale"]).strip_edges().is_empty():
+      _settings["locale"] = str(parsed["locale"]).strip_edges().to_lower()
     if parsed.has("rom_tag_filters") and parsed["rom_tag_filters"] is Dictionary:
       var clean_filters: Dictionary = {}
       var raw_filters: Dictionary = parsed["rom_tag_filters"]
@@ -117,6 +120,19 @@ func set_rom_tag_filters(filters: Dictionary) -> void:
     if v == 1 or v == -1:
       clean[str(k)] = v
   _settings["rom_tag_filters"] = clean
+  save_settings()
+
+
+func get_locale() -> String:
+  var loc := str(_settings.get("locale", "en")).strip_edges().to_lower()
+  return loc if not loc.is_empty() else "en"
+
+
+func set_locale(locale_code: String) -> void:
+  var clean := locale_code.strip_edges().to_lower()
+  if clean.is_empty():
+    clean = "en"
+  _settings["locale"] = clean
   save_settings()
 
 

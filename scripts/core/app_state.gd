@@ -4,6 +4,7 @@ extends Node
 signal rom_scan_started()
 signal rom_scan_progress(done: int, total: int, hashed_now: int)
 signal rom_scan_finished(summary: Dictionary)
+signal locale_changed(locale_code: String)
 
 const MENU_BGM_PATH := "res://assets/music/menu_bgm.wav"
 const BGM_TARGET_DB := -14.0
@@ -20,6 +21,7 @@ const UI_SFX_PATHS := {
 }
 
 var storage: UserStorage
+var locale_manager: LocaleManager
 var rom_library: RomLibrary
 var active_challenge: ChallengeData = null
 var active_rom_path: String = ""
@@ -53,6 +55,8 @@ func _ready() -> void:
   _apply_default_window_mode()
   storage = UserStorage.new()
   storage.load_all()
+  locale_manager = LocaleManager.new()
+  locale_manager.set_locale(storage.get_locale())
   rom_library = RomLibrary.new()
   rom_library.load_cache()
   _init_ui_sfx()
@@ -249,6 +253,32 @@ func _on_rom_scan_worker_finished(result: Dictionary) -> void:
   if _rom_scan_pending_rescan:
     _rom_scan_pending_rescan = false
     rescan_roms_async()
+
+
+func t(key: String, args: Array = []) -> String:
+  if locale_manager == null:
+    return key if args.is_empty() else (key % args)
+  return locale_manager.translate(key, args)
+
+
+func get_locale() -> String:
+  if locale_manager != null:
+    return locale_manager.get_locale()
+  if storage != null:
+    return storage.get_locale()
+  return LocaleManager.DEFAULT_LOCALE
+
+
+func set_locale(code: String) -> String:
+  var applied := LocaleManager.DEFAULT_LOCALE
+  if locale_manager != null:
+    applied = locale_manager.set_locale(code)
+  else:
+    applied = code.strip_edges().to_lower()
+  if storage != null:
+    storage.set_locale(applied)
+  locale_changed.emit(applied)
+  return applied
 
 
 func load_challenges() -> Array[ChallengeData]:

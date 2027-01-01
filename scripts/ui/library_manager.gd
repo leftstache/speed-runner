@@ -173,12 +173,12 @@ func _build_ui() -> void:
 
   var back_btn := Button.new()
   back_btn.name = "BackButton"
-  back_btn.text = "← Back"
+  back_btn.text = AppState.t("common.back_arrow")
   back_btn.pressed.connect(_on_back_pressed)
   top_bar.add_child(back_btn)
 
   var title := Label.new()
-  title.text = "Library Manager"
+  title.text = AppState.t("library.title")
   title.add_theme_font_size_override("font_size", 22)
   top_bar.add_child(title)
 
@@ -201,7 +201,7 @@ func _build_ui() -> void:
   _build_cores_tab()
 
   var footer_hint := ButtonIcon.build_prompt_row(
-    ["@b", "Back"],
+    ["@b", AppState.t("common.back")],
     17.0,
     12,
     Color(0.58, 0.64, 0.76),
@@ -246,7 +246,7 @@ func _build_roms_tab() -> void:
   quick_filters_vbox.add_child(dir_row)
 
   var dir_lbl := Label.new()
-  dir_lbl.text = "Folder:"
+  dir_lbl.text = AppState.t("library.folder_label")
   dir_lbl.custom_minimum_size = Vector2(70, 0)
   dir_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
   dir_lbl.add_theme_font_size_override("font_size", 12)
@@ -265,7 +265,7 @@ func _build_roms_tab() -> void:
   quick_filters_vbox.add_child(letter_row)
 
   var letter_lbl := Label.new()
-  letter_lbl.text = "Letter:"
+  letter_lbl.text = AppState.t("library.letter_label")
   letter_lbl.custom_minimum_size = Vector2(70, 0)
   letter_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
   letter_lbl.add_theme_font_size_override("font_size", 12)
@@ -298,7 +298,7 @@ func _build_roms_tab() -> void:
   quick_filters_vbox.add_child(_paren_tag_row)
 
   var paren_lbl := Label.new()
-  paren_lbl.text = "(Round):"
+  paren_lbl.text = AppState.t("library.round_label")
   paren_lbl.custom_minimum_size = Vector2(70, 0)
   paren_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
   paren_lbl.add_theme_font_size_override("font_size", 12)
@@ -314,11 +314,11 @@ func _build_roms_tab() -> void:
 
   _clear_tags_btn = Button.new()
   _clear_tags_btn.name = "ClearTagFiltersBtn"
-  _clear_tags_btn.text = "Clear Tags"
+  _clear_tags_btn.text = AppState.t("library.clear_tags")
   _clear_tags_btn.custom_minimum_size = Vector2(0, 26)
   _clear_tags_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
   _clear_tags_btn.add_theme_font_size_override("font_size", 11)
-  _clear_tags_btn.tooltip_text = "Reset all (Round) and [Square] include/exclude tag filters"
+  _clear_tags_btn.tooltip_text = AppState.t("library.clear_tags_tooltip")
   _clear_tags_btn.pressed.connect(_on_clear_tag_filters_pressed)
   _paren_tag_row.add_child(_clear_tags_btn)
 
@@ -328,7 +328,7 @@ func _build_roms_tab() -> void:
   quick_filters_vbox.add_child(_bracket_tag_row)
 
   var bracket_lbl := Label.new()
-  bracket_lbl.text = "[Square]:"
+  bracket_lbl.text = AppState.t("library.square_label")
   bracket_lbl.custom_minimum_size = Vector2(70, 0)
   bracket_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
   bracket_lbl.add_theme_font_size_override("font_size", 12)
@@ -356,7 +356,7 @@ func _build_roms_tab() -> void:
 
   _rom_search_edit = LineEdit.new()
   _rom_search_edit.name = "RomSearchEdit"
-  _rom_search_edit.placeholder_text = "Filter ROMs by filename, system (NES / SNES / GB), or SHA-256..."
+  _rom_search_edit.placeholder_text = AppState.t("library.search_placeholder")
   _rom_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
   _rom_search_edit.clear_button_enabled = true
   _rom_search_edit.text_changed.connect(func(_new_text: String) -> void:
@@ -409,13 +409,13 @@ func _build_roms_tab() -> void:
 
   _rom_page_first_btn = Button.new()
   _rom_page_first_btn.name = "RomPageFirstBtn"
-  _rom_page_first_btn.text = "« First"
+  _rom_page_first_btn.text = AppState.t("library.page_first")
   _rom_page_first_btn.pressed.connect(func() -> void: _set_rom_page(0))
   _rom_pager_row.add_child(_rom_page_first_btn)
 
   _rom_page_prev_btn = Button.new()
   _rom_page_prev_btn.name = "RomPagePrevBtn"
-  _rom_page_prev_btn.text = "‹ Prev"
+  _rom_page_prev_btn.text = AppState.t("library.page_prev")
   _rom_page_prev_btn.pressed.connect(func() -> void: _set_rom_page(_rom_page - 1))
   _rom_pager_row.add_child(_rom_page_prev_btn)
 
@@ -429,13 +429,13 @@ func _build_roms_tab() -> void:
 
   _rom_page_next_btn = Button.new()
   _rom_page_next_btn.name = "RomPageNextBtn"
-  _rom_page_next_btn.text = "Next ›"
+  _rom_page_next_btn.text = AppState.t("library.page_next")
   _rom_page_next_btn.pressed.connect(func() -> void: _set_rom_page(_rom_page + 1))
   _rom_pager_row.add_child(_rom_page_next_btn)
 
   _rom_page_last_btn = Button.new()
   _rom_page_last_btn.name = "RomPageLastBtn"
-  _rom_page_last_btn.text = "Last »"
+  _rom_page_last_btn.text = AppState.t("library.page_last")
   _rom_page_last_btn.pressed.connect(func() -> void: _set_rom_page(_rom_total_pages - 1))
   _rom_pager_row.add_child(_rom_page_last_btn)
 
@@ -458,25 +458,25 @@ func _build_rom_config_tab() -> void:
   vbox.add_child(folders_header)
 
   var folders_title := Label.new()
-  folders_title.text = "ROM Directories"
+  folders_title.text = AppState.t("library.rom_dirs_title")
   folders_title.add_theme_font_size_override("font_size", 16)
   folders_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
   folders_header.add_child(folders_title)
 
   var add_dir_btn := Button.new()
   add_dir_btn.name = "AddRomFolderButton"
-  add_dir_btn.text = "+ Add Folder..."
+  add_dir_btn.text = AppState.t("library.add_folder")
   add_dir_btn.pressed.connect(_on_add_rom_folder_pressed)
   folders_header.add_child(add_dir_btn)
 
   var rescan_btn := Button.new()
   rescan_btn.name = "RescanRomsButton"
-  rescan_btn.text = "Rescan ROMs"
+  rescan_btn.text = AppState.t("library.rescan_roms")
   rescan_btn.pressed.connect(_on_rescan_roms_pressed)
   folders_header.add_child(rescan_btn)
 
   var hint := Label.new()
-  hint.text = "Manage folders scanned for loose ROMs as well as .zip and .7z archives. SHA-256 hashes are cached locally."
+  hint.text = AppState.t("library.rom_dirs_hint")
   hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
   hint.add_theme_font_size_override("font_size", 12)
   hint.modulate = Color(0.70, 0.76, 0.86)
@@ -516,10 +516,10 @@ func _build_cores_tab() -> void:
   vbox.add_child(header)
 
   var info_lbl := Label.new()
-  info_lbl.text = "Official Libretro Buildbot cores (%s) → %s" % [
+  info_lbl.text = AppState.t("library.cores_header", [
     CoreDownloader.get_platform_subpath(),
     CoreResolver.get_cores_dir(),
-  ]
+  ])
   info_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
   info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
   info_lbl.modulate = Color(0.75, 0.8, 0.9)
@@ -527,7 +527,7 @@ func _build_cores_tab() -> void:
 
   var open_cores_btn := Button.new()
   open_cores_btn.name = "OpenCoresDirButton"
-  open_cores_btn.text = "Open Cores Folder"
+  open_cores_btn.text = AppState.t("library.open_cores_folder")
   open_cores_btn.pressed.connect(_on_open_cores_dir_pressed)
   header.add_child(open_cores_btn)
 
@@ -550,7 +550,7 @@ func _build_cores_tab() -> void:
 
   _download_cancel_btn = Button.new()
   _download_cancel_btn.name = "DownloadCancelButton"
-  _download_cancel_btn.text = "Cancel"
+  _download_cancel_btn.text = AppState.t("common.cancel")
   _download_cancel_btn.pressed.connect(func() -> void: _downloader.cancel())
   dl_row.add_child(_download_cancel_btn)
 
@@ -581,7 +581,7 @@ func _refresh_roms_tab() -> void:
   var dirs := AppState.storage.get_rom_directories()
   if dirs.is_empty():
     var empty := Label.new()
-    empty.text = "No ROM folders configured yet. Click '+ Add Folder...' to scan your ROMs."
+    empty.text = AppState.t("library.no_rom_dirs_hint")
     empty.modulate = Color(0.95, 0.76, 0.45)
     _rom_dirs_box.add_child(empty)
   else:
@@ -594,7 +594,7 @@ func _refresh_roms_tab() -> void:
       row.add_child(lbl)
 
       var rm_btn := Button.new()
-      rm_btn.text = "Remove"
+      rm_btn.text = AppState.t("common.remove")
       rm_btn.pressed.connect(func() -> void:
         AppState.storage.remove_rom_directory(dir_path)
         AppState.rescan_roms_async()
@@ -612,8 +612,8 @@ func _refresh_roms_tab() -> void:
   if not _selected_dir_filter.is_empty() and not _available_dir_names.has(_selected_dir_filter):
     _selected_dir_filter = ""
 
-  _tabs.set_tab_title(0, "ROMs (%d)" % _total_rom_count)
-  _tabs.set_tab_title(1, "ROM Config (%d)" % dirs.size())
+  _tabs.set_tab_title(0, AppState.t("library.tab_roms", [_total_rom_count]))
+  _tabs.set_tab_title(1, AppState.t("library.tab_rom_config", [dirs.size()]))
   _rebuild_dir_filter_buttons()
   _update_letter_filter_buttons()
   _rebuild_dynamic_tag_filters()
@@ -781,7 +781,7 @@ func _rebuild_dynamic_tag_filters() -> void:
 
   if paren_tags.is_empty():
     var none_p := Label.new()
-    none_p.text = "(None found)"
+    none_p.text = AppState.t("library.none_found")
     none_p.add_theme_font_size_override("font_size", 12)
     none_p.modulate = Color(0.54, 0.60, 0.70)
     _paren_filter_box.add_child(none_p)
@@ -793,7 +793,7 @@ func _rebuild_dynamic_tag_filters() -> void:
 
   if bracket_tags.is_empty():
     var none_b := Label.new()
-    none_b.text = "(None found)"
+    none_b.text = AppState.t("library.none_found")
     none_b.add_theme_font_size_override("font_size", 12)
     none_b.modulate = Color(0.54, 0.60, 0.70)
     _bracket_filter_box.add_child(none_b)
@@ -820,28 +820,27 @@ func _add_tag_filter_button(parent: Control, tag: String) -> void:
 
 func _apply_tag_chip_style(btn: TriStateTagButton, state: int, tag: String, count: int) -> void:
   btn.filter_state = state
-  var count_str := "%d ROM(s)" % count
   if state == 1:
     btn.add_theme_stylebox_override("normal", _chip_sel_normal_style)
     btn.add_theme_stylebox_override("hover", _chip_sel_hover_style)
     btn.add_theme_stylebox_override("focus", _chip_sel_hover_style)
     btn.add_theme_stylebox_override("pressed", _chip_sel_hover_style)
     btn.add_theme_color_override("font_color", Color("#ffffff"))
-    btn.tooltip_text = "%s (%s) — Included (click again to exclude)" % [tag, count_str]
+    btn.tooltip_text = AppState.t("library.tag_included_tooltip", [tag, count])
   elif state == -1:
     btn.add_theme_stylebox_override("normal", _chip_excl_normal_style)
     btn.add_theme_stylebox_override("hover", _chip_excl_hover_style)
     btn.add_theme_stylebox_override("focus", _chip_excl_hover_style)
     btn.add_theme_stylebox_override("pressed", _chip_excl_hover_style)
     btn.add_theme_color_override("font_color", Color("#ff9aa8"))
-    btn.tooltip_text = "%s (%s) — Excluded (click again to ignore)" % [tag, count_str]
+    btn.tooltip_text = AppState.t("library.tag_excluded_tooltip", [tag, count])
   else:
     btn.add_theme_stylebox_override("normal", _chip_normal_style)
     btn.add_theme_stylebox_override("hover", _chip_hover_style)
     btn.add_theme_stylebox_override("focus", _chip_hover_style)
     btn.add_theme_stylebox_override("pressed", _chip_hover_style)
     btn.add_theme_color_override("font_color", Color("#cbd5e8"))
-    btn.tooltip_text = "%s (%s) — Click once to include, twice to exclude" % [tag, count_str]
+    btn.tooltip_text = AppState.t("library.tag_ignored_tooltip", [tag, count])
 
 
 func _sync_all_tag_filter_buttons() -> void:
@@ -911,7 +910,7 @@ func _rebuild_dir_filter_buttons() -> void:
 
   if _available_dir_names.is_empty():
     var none_lbl := Label.new()
-    none_lbl.text = "(No ROM folders indexed yet)"
+    none_lbl.text = AppState.t("library.no_folders_indexed")
     none_lbl.add_theme_font_size_override("font_size", 12)
     none_lbl.modulate = Color(0.58, 0.64, 0.74)
     _dir_filter_box.add_child(none_lbl)
@@ -996,7 +995,7 @@ func _update_rom_pager(total_matching: int, total_pages: int) -> void:
     _rom_pager_row.visible = false
     return
   _rom_pager_row.visible = true
-  _rom_page_label.text = "Page %d of %d" % [_rom_page + 1, _rom_total_pages]
+  _rom_page_label.text = AppState.t("library.page_label", [_rom_page + 1, _rom_total_pages])
   _rom_page_first_btn.disabled = (_rom_page <= 0)
   _rom_page_prev_btn.disabled = (_rom_page <= 0)
   _rom_page_next_btn.disabled = (_rom_page >= _rom_total_pages - 1)
@@ -1069,10 +1068,10 @@ func _init_rom_card_pool() -> void:
     }
 
     var copy_btn := Button.new()
-    copy_btn.text = "Copy SHA"
+    copy_btn.text = AppState.t("library.copy_sha")
     copy_btn.pressed.connect(func() -> void:
       DisplayServer.clipboard_set(str(slot_data["sha"]))
-      _status_label.text = "Copied SHA-256 for %s" % str(slot_data["fname"])
+      _status_label.text = AppState.t("library.copied_sha", [str(slot_data["fname"])])
     )
     row.add_child(copy_btn)
 
@@ -1135,33 +1134,33 @@ func _render_current_page() -> void:
   if _total_rom_count == 0:
     _hide_all_pooled_cards()
     if AppState.storage.has_rom_directories():
-      _rom_empty_label.text = "No ROMs indexed yet."
+      _rom_empty_label.text = AppState.t("library.no_roms_indexed")
     else:
-      _rom_empty_label.text = "No ROM folders configured yet. Open the 'ROM Config' tab to add folders."
+      _rom_empty_label.text = AppState.t("library.no_rom_dirs_tab_hint")
     _rom_empty_label.visible = true
-    _rom_count_label.text = "0 ROM(s)"
+    _rom_count_label.text = AppState.t("library.count_of_total", [0, 0])
     _update_rom_pager(0, 1)
     return
 
   if _selected_dir_filter.is_empty() or _selected_letter_filter.is_empty():
     _hide_all_pooled_cards()
     if _selected_dir_filter.is_empty() and _selected_letter_filter.is_empty():
-      _rom_empty_label.text = "Select a folder and a starting letter above to view ROMs."
+      _rom_empty_label.text = AppState.t("library.select_folder_and_letter")
     elif _selected_dir_filter.is_empty():
-      _rom_empty_label.text = "Select a folder above to view ROMs starting with '%s'." % _selected_letter_filter
+      _rom_empty_label.text = AppState.t("library.select_folder_for_letter", [_selected_letter_filter])
     else:
-      _rom_empty_label.text = "Select a starting letter above to view ROMs in '%s'." % _selected_dir_filter
+      _rom_empty_label.text = AppState.t("library.select_letter_for_folder", [_selected_dir_filter])
     _rom_empty_label.visible = true
-    _rom_count_label.text = "0 shown · %d total ROM(s)" % _total_rom_count
+    _rom_count_label.text = AppState.t("library.count_shown_total", [_total_rom_count])
     _update_rom_pager(0, 1)
     return
 
   var matched := _current_matching_roms.size()
   if matched == 0:
     _hide_all_pooled_cards()
-    _rom_empty_label.text = "No matching ROMs found."
+    _rom_empty_label.text = AppState.t("library.no_matching_roms")
     _rom_empty_label.visible = true
-    _rom_count_label.text = "0 of %d ROM(s)" % _total_rom_count
+    _rom_count_label.text = AppState.t("library.count_of_total", [0, _total_rom_count])
     _update_rom_pager(0, 1)
     return
 
@@ -1211,14 +1210,14 @@ func _render_current_page() -> void:
       core_installed = not CoreResolver.resolve_core_path(core_id).is_empty()
       _core_installed_cache[core_id] = core_installed
     var create_btn: Button = slot["create_btn"]
-    create_btn.text = "Create Challenge" if core_installed else "Need %s" % core_id
+    create_btn.text = AppState.t("library.create_challenge") if core_installed else AppState.t("library.need_core", [core_id])
     create_btn.disabled = not core_installed
     card.visible = true
 
   if total_pages > 1:
-    _rom_count_label.text = "%d–%d of %d matching · %d total" % [start_idx + 1, end_idx, matched, _total_rom_count]
+    _rom_count_label.text = AppState.t("library.count_paged", [start_idx + 1, end_idx, matched, _total_rom_count])
   else:
-    _rom_count_label.text = "%d of %d ROM(s)" % [matched, _total_rom_count]
+    _rom_count_label.text = AppState.t("library.count_of_total", [matched, _total_rom_count])
   _update_rom_pager(matched, total_pages)
 
 
@@ -1253,7 +1252,7 @@ func _refresh_cores_tab() -> void:
     details.add_theme_constant_override("separation", 2)
     row.add_child(details)
 
-    var rec_tag := "  ★ Recommended" if bool(item.get("recommended", false)) else ""
+    var rec_tag := AppState.t("library.recommended") if bool(item.get("recommended", false)) else ""
     var title_lbl := Label.new()
     title_lbl.text = "%s  [%s]  (%s)%s" % [item["name"], core_id, item["license"], rec_tag]
     title_lbl.add_theme_font_size_override("font_size", 15)
@@ -1268,17 +1267,17 @@ func _refresh_cores_tab() -> void:
     var status_lbl := Label.new()
     status_lbl.add_theme_font_size_override("font_size", 12)
     if installed:
-      status_lbl.text = "Installed (%s) — %s" % [RomLibrary.format_bytes(int(info["size"])), str(info["path"])]
+      status_lbl.text = AppState.t("library.core_installed", [RomLibrary.format_bytes(int(info["size"])), str(info["path"])])
       status_lbl.modulate = Color(0.55, 0.92, 0.65)
     else:
-      status_lbl.text = "Not installed — official source: %s" % CoreDownloader.get_buildbot_url(core_id)
+      status_lbl.text = AppState.t("library.core_not_installed", [CoreDownloader.get_buildbot_url(core_id)])
       status_lbl.modulate = Color(0.95, 0.75, 0.45)
     details.add_child(status_lbl)
 
     var dl_btn := Button.new()
     dl_btn.name = "DownloadBtn_" + core_id
     dl_btn.custom_minimum_size = Vector2(105, 32)
-    dl_btn.text = "Update" if installed else "Download"
+    dl_btn.text = AppState.t("common.update") if installed else AppState.t("library.download")
     dl_btn.disabled = busy
     dl_btn.pressed.connect(func() -> void: _start_core_download(core_id))
     row.add_child(dl_btn)
@@ -1286,12 +1285,12 @@ func _refresh_cores_tab() -> void:
     if installed and managed:
       var rm_btn := Button.new()
       rm_btn.name = "RemoveBtn_" + core_id
-      rm_btn.text = "Remove"
+      rm_btn.text = AppState.t("common.remove")
       rm_btn.disabled = busy
       rm_btn.pressed.connect(func() -> void: _remove_core(core_id))
       row.add_child(rm_btn)
 
-  _tabs.set_tab_title(2, "Cores (%d/%d)" % [installed_count, CoreDownloader.CORE_CATALOG.size()])
+  _tabs.set_tab_title(2, AppState.t("library.tab_cores", [installed_count, CoreDownloader.CORE_CATALOG.size()]))
 
 
 func _start_core_download(core_id: String) -> void:
@@ -1305,9 +1304,9 @@ func _start_core_download(core_id: String) -> void:
 func _remove_core(core_id: String) -> void:
   var err := CoreDownloader.remove_core(core_id)
   if err == OK:
-    _status_label.text = "Removed core '%s'" % core_id
+    _status_label.text = AppState.t("library.core_removed", [core_id])
   else:
-    _status_label.text = "Failed to remove '%s' (err %d)" % [core_id, err]
+    _status_label.text = AppState.t("library.core_remove_failed", [core_id, err])
   _core_installed_cache.clear()
   _refresh_cores_tab()
   _render_current_page()
@@ -1316,27 +1315,27 @@ func _remove_core(core_id: String) -> void:
 func _on_download_started(core_id: String, url: String) -> void:
   _download_panel.visible = true
   _download_bar.value = 0.0
-  _download_label.text = "Downloading %s from %s..." % [core_id, url]
-  _status_label.text = "Downloading %s..." % core_id
+  _download_label.text = AppState.t("library.downloading_from", [core_id, url])
+  _status_label.text = AppState.t("library.downloading_core", [core_id])
 
 
 func _on_download_progress(core_id: String, downloaded_bytes: int, total_bytes: int) -> void:
   if total_bytes > 0:
     var pct := clampf((float(downloaded_bytes) / float(total_bytes)) * 100.0, 0.0, 100.0)
     _download_bar.value = pct
-    _download_label.text = "Downloading %s: %s / %s (%.0f%%)" % [
+    _download_label.text = AppState.t("library.downloading_progress", [
       core_id,
       RomLibrary.format_bytes(downloaded_bytes),
       RomLibrary.format_bytes(total_bytes),
       pct,
-    ]
+    ])
   else:
-    _download_label.text = "Downloading %s: %s..." % [core_id, RomLibrary.format_bytes(downloaded_bytes)]
+    _download_label.text = AppState.t("library.downloading_bytes", [core_id, RomLibrary.format_bytes(downloaded_bytes)])
 
 
 func _on_download_finished(core_id: String, ok: bool, message: String) -> void:
   _download_panel.visible = false
-  _status_label.text = ("%s: %s" if ok else "Download failed (%s): %s") % [core_id, message]
+  _status_label.text = ("%s: %s" % [core_id, message]) if ok else AppState.t("library.download_failed", [core_id, message])
   _core_installed_cache.clear()
   _refresh_cores_tab()
   _render_current_page()
@@ -1361,22 +1360,22 @@ func _on_rescan_roms_pressed() -> void:
 
 
 func _on_rom_scan_started() -> void:
-  _status_label.text = "Scanning ROM directories..."
+  _status_label.text = AppState.t("library.scanning_roms")
 
 
 func _on_rom_scan_progress(done: int, total: int, hashed_now: int) -> void:
   if total > 0:
-    _status_label.text = "Scanning ROMs: %d / %d (%d newly hashed)..." % [done, total, hashed_now]
+    _status_label.text = AppState.t("library.scanning_progress", [done, total, hashed_now])
   else:
-    _status_label.text = "Scanning ROM directories..."
+    _status_label.text = AppState.t("library.scanning_roms")
 
 
 func _on_rom_scan_finished(summary: Dictionary) -> void:
-  _status_label.text = "Indexed %d ROM(s) (%d cached, %d hashed)" % [
+  _status_label.text = AppState.t("library.indexed_summary", [
     int(summary.get("total_roms", 0)),
     int(summary.get("cached_hits", 0)),
     int(summary.get("hashed_now", 0)),
-  ]
+  ])
   _refresh_roms_tab()
 
 

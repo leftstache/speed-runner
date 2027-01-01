@@ -82,27 +82,27 @@ func _ready() -> void:
   _items = [
     {
       "name": "PlayButton",
-      "title": "Play",
-      "subtitle": "Speedrun Challenges",
-      "desc": "Pick a game, browse its challenges, beat the clock, and climb your local leaderboards.",
+      "title": AppState.t("menu.play.title"),
+      "subtitle": AppState.t("menu.play.subtitle"),
+      "desc": AppState.t("menu.play.desc"),
       "icon": "play",
       "accent": Color("#38d9a9"),
       "action": _on_play_pressed,
     },
     {
       "name": "LibraryButton",
-      "title": "Library",
-      "subtitle": "ROMs, Cores & Create",
-      "desc": "Browse your ROMs to create new speedrun challenges, manage folders, and download Libretro cores.",
+      "title": AppState.t("menu.library.title"),
+      "subtitle": AppState.t("menu.library.subtitle"),
+      "desc": AppState.t("menu.library.desc"),
       "icon": "library",
       "accent": Color("#7c8cff"),
       "action": _on_library_pressed,
     },
     {
       "name": "QuitButton",
-      "title": "Quit",
-      "subtitle": "Exit SpeedRunner",
-      "desc": "Close SpeedRunner and return to desktop.",
+      "title": AppState.t("menu.quit.title"),
+      "subtitle": AppState.t("menu.quit.subtitle"),
+      "desc": AppState.t("menu.quit.desc"),
       "icon": "quit",
       "accent": Color("#ff6b6b"),
       "action": _on_quit_pressed,
@@ -229,14 +229,14 @@ func _build_ui() -> void:
 
   var title := Label.new()
   title.name = "TitleLabel"
-  title.text = "SPEEDRUNNER"
+  title.text = AppState.t("menu.title")
   title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
   title.add_theme_font_size_override("font_size", 40)
   title.add_theme_color_override("font_color", Color("#f2f5ff"))
   header_box.add_child(title)
 
   var subtitle := Label.new()
-  subtitle.text = "RETRO SPEEDRUN CHALLENGES"
+  subtitle.text = AppState.t("menu.subtitle")
   subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
   subtitle.add_theme_font_size_override("font_size", 13)
   subtitle.modulate = Color(0.58, 0.68, 0.84)
@@ -292,7 +292,7 @@ func _build_ui() -> void:
 
   # Controls hint with controller button icons
   var hint := ButtonIcon.build_prompt_row(
-    ["@dpad_lr", "Browse", "·", "@a", "Select"],
+    ["@dpad_lr", AppState.t("common.browse"), "·", "@a", AppState.t("common.select")],
     19.0,
     13,
     Color(0.62, 0.68, 0.80),

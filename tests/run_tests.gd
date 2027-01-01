@@ -35,7 +35,15 @@ func _run() -> void:
   for f in r3["failures"]:
     printerr("  FAIL [PlaylistAndTags]: ", f)
 
-  # 4. Verify all main scenes compile & load cleanly
+  # 4. Localization tests
+  var r_loc := _run_localization_tests()
+  total_passed += int(r_loc["passed"])
+  total_failed += int(r_loc["failed"])
+  print("[Localization] passed=%d failed=%d" % [int(r_loc["passed"]), int(r_loc["failed"])])
+  for f in r_loc["failures"]:
+    printerr("  FAIL [Localization]: ", f)
+
+  # 5. Verify all main scenes compile & load cleanly
   var r4 := _run_scene_load_tests()
   total_passed += int(r4["passed"])
   total_failed += int(r4["failed"])
@@ -109,6 +117,61 @@ playlist:
     check.call("playlist_composite_icon", comp != null and comp.get_width() == 34 and comp.get_height() == 34)
 
   RomLibrary._remove_dir_recursive(tmp_dir)
+  return {
+    "passed": int(state["passed"]),
+    "failed": (state["failures"] as Array).size(),
+    "failures": state["failures"],
+  }
+
+
+func _run_localization_tests() -> Dictionary:
+  var state := { "passed": 0, "failures": [] }
+  var check := func(label: String, cond: bool) -> void:
+    if cond:
+      state["passed"] = int(state["passed"]) + 1
+    else:
+      (state["failures"] as Array).append(label)
+
+  var lm := LocaleManager.new()
+  var locales := lm.get_available_locales()
+  check.call("locales_discovered", locales.size() >= 2)
+  check.call("locale_has_en", lm.has_locale("en"))
+  check.call("locale_has_es", lm.has_locale("es"))
+
+  lm.set_locale("en")
+  check.call("translate_en_basic", lm.translate("menu.play.title") == "Play")
+  check.call("translate_en_args", lm.translate("library.page_label", [2, 5]) == "Page 2 of 5")
+
+  lm.set_locale("es")
+  check.call("translate_es_basic", lm.translate("menu.play.title") == "Jugar")
+  check.call("translate_es_args", lm.translate("library.page_label", [2, 5]) == "Página 2 de 5")
+  check.call("translate_missing_fallback", lm.translate("nonexistent.key") == "nonexistent.key")
+
+  # Verify key parity between en.json and es.json
+  var en_dict: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/locales/en.json"))
+  var es_dict: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/locales/es.json"))
+  var parity_ok := (en_dict is Dictionary) and (es_dict is Dictionary)
+  if parity_ok:
+    for k in (en_dict as Dictionary).keys():
+      if not (es_dict as Dictionary).has(k):
+        parity_ok = false
+        (state["failures"] as Array).append("es_missing_key:" + str(k))
+  check.call("locale_en_es_parity", parity_ok)
+
+  # Verify UserStorage persists locale
+  var tmp_path := "/tmp/sr_ci_locale_settings_%d.json" % Time.get_ticks_msec()
+  var st := UserStorage.new()
+  st.settings_path = tmp_path
+  st.load_all()
+  check.call("storage_default_locale", st.get_locale() == "en")
+  st.set_locale("es")
+  var st2 := UserStorage.new()
+  st2.settings_path = tmp_path
+  st2.load_all()
+  check.call("storage_persisted_locale", st2.get_locale() == "es")
+  if FileAccess.file_exists(tmp_path):
+    DirAccess.remove_absolute(tmp_path)
+
   return {
     "passed": int(state["passed"]),
     "failed": (state["failures"] as Array).size(),

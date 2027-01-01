@@ -921,7 +921,7 @@ func _setup_challenge_play_layout() -> void:
   desc_scroll.add_child(_sidebar_desc_label)
 
   var sidebar_hint := ButtonIcon.build_prompt_row(
-    ["@home", "Pause"],
+    ["@home", AppState.t("common.pause")],
     17.0,
     12,
     Color(0.55, 0.62, 0.75),
@@ -975,7 +975,7 @@ func _setup_challenge_play_layout() -> void:
 
   _timer_caption_label = Label.new()
   _timer_caption_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-  _timer_caption_label.text = "TIME REMAINING" if (_active_challenge != null and _active_challenge.has_time_limit()) else "TIME"
+  _timer_caption_label.text = AppState.t("player.time_remaining") if (_active_challenge != null and _active_challenge.has_time_limit()) else AppState.t("player.time")
   _timer_caption_label.add_theme_font_size_override("font_size", 11)
   _timer_caption_label.modulate = Color(0.58, 0.66, 0.80)
   timer_vbox.add_child(_timer_caption_label)
@@ -1032,7 +1032,7 @@ func _setup_challenge_play_layout() -> void:
   scores_card.add_child(scores_vbox)
 
   var scores_caption := Label.new()
-  scores_caption.text = "RECORDS"
+  scores_caption.text = AppState.t("player.records")
   scores_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
   scores_caption.add_theme_font_size_override("font_size", 11)
   scores_caption.modulate = Color(0.58, 0.66, 0.80)
@@ -1094,21 +1094,21 @@ func _refresh_sidebar_metadata() -> void:
     _sidebar_icon_frame.visible = (icon_tex != null)
   if _sidebar_name_label != null:
     if _is_playlist_mode():
-      _sidebar_name_label.text = "%s\nStage %d / %d: %s" % [
+      _sidebar_name_label.text = AppState.t("player.stage_header", [
         _active_playlist.name,
         _playlist_index + 1,
         _playlist_challenges.size(),
         _active_challenge.name,
-      ]
+      ])
     else:
       _sidebar_name_label.text = _active_challenge.name
   if _sidebar_desc_label != null:
     _sidebar_desc_label.text = _active_challenge.details if not _active_challenge.details.is_empty() else ""
   if _timer_caption_label != null:
     if _is_playlist_mode():
-      _timer_caption_label.text = "TOTAL TIME"
+      _timer_caption_label.text = AppState.t("player.total_time")
     else:
-      _timer_caption_label.text = "TIME REMAINING" if _active_challenge.has_time_limit() else "TIME"
+      _timer_caption_label.text = AppState.t("player.time_remaining") if _active_challenge.has_time_limit() else AppState.t("player.time")
   var medal_target: Variant = _get_active_medal_target()
   if _sidebar_medals_row != null:
     for child in _sidebar_medals_row.get_children():
@@ -1206,7 +1206,7 @@ func _refresh_sidebar_best_time() -> void:
     _cached_best_time_ms = int(top_times[0].get("time_ms", -1))
     if _sidebar_best_label != null:
       _sidebar_best_label.visible = true
-      _sidebar_best_label.text = "Best: %s" % UserStorage.format_time_ms(_cached_best_time_ms)
+      _sidebar_best_label.text = AppState.t("player.best_time", [UserStorage.format_time_ms(_cached_best_time_ms)])
   _refresh_sidebar_top_scores(top_times)
 
 
@@ -1219,7 +1219,7 @@ func _refresh_sidebar_top_scores(top_times: Array) -> void:
 
   if top_times.is_empty():
     var empty_lbl := Label.new()
-    empty_lbl.text = "No times recorded yet"
+    empty_lbl.text = AppState.t("player.no_times_recorded")
     empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     empty_lbl.add_theme_font_size_override("font_size", 13)
     empty_lbl.modulate = Color(0.52, 0.58, 0.70)
@@ -1433,7 +1433,7 @@ func _build_result_overlay() -> void:
   vbox.add_child(_result_message)
 
   _result_leaderboard_heading = Label.new()
-  _result_leaderboard_heading.text = "Local Leaderboard Standing"
+  _result_leaderboard_heading.text = AppState.t("player.leaderboard_heading")
   _result_leaderboard_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
   _result_leaderboard_heading.add_theme_font_size_override("font_size", 15)
   _result_leaderboard_heading.modulate = Color(0.78, 0.82, 0.92)
@@ -1467,7 +1467,7 @@ func _build_result_overlay() -> void:
 
   _result_retry_btn = Button.new()
   _result_retry_btn.name = "ResultRetryButton"
-  _result_retry_btn.text = "Retry"
+  _result_retry_btn.text = AppState.t("common.retry")
   _result_retry_btn.custom_minimum_size = Vector2(140, 38)
   _result_retry_btn.focus_mode = Control.FOCUS_ALL
   _result_retry_btn.focus_entered.connect(_on_overlay_button_focused)
@@ -1476,7 +1476,7 @@ func _build_result_overlay() -> void:
 
   _result_back_btn = Button.new()
   _result_back_btn.name = "ResultBackButton"
-  _result_back_btn.text = "Back"
+  _result_back_btn.text = AppState.t("common.back")
   _result_back_btn.custom_minimum_size = Vector2(140, 38)
   _result_back_btn.focus_mode = Control.FOCUS_ALL
   _result_back_btn.focus_entered.connect(_on_overlay_button_focused)
@@ -1484,7 +1484,7 @@ func _build_result_overlay() -> void:
   actions.add_child(_result_back_btn)
 
   var result_hint := ButtonIcon.build_prompt_row(
-    ["@a", "Select", "·", "@b", "Back", "·", "Hold", "@select", "Fast Retry"],
+    ["@a", AppState.t("common.select"), "·", "@b", AppState.t("common.back"), "·", AppState.t("browser.hold"), "@select", AppState.t("browser.fast")],
     17.0,
     12,
     Color(0.60, 0.66, 0.78),
@@ -1525,7 +1525,7 @@ func _build_pause_overlay() -> void:
 
   var title := Label.new()
   title.name = "PauseTitle"
-  title.text = "PAUSED"
+  title.text = AppState.t("player.paused")
   title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
   title.add_theme_font_size_override("font_size", 32)
   title.add_theme_color_override("font_color", Color("#4cc9f0"))
@@ -1546,7 +1546,7 @@ func _build_pause_overlay() -> void:
 
   _pause_resume_btn = Button.new()
   _pause_resume_btn.name = "PauseResumeButton"
-  _pause_resume_btn.text = "Resume"
+  _pause_resume_btn.text = AppState.t("common.resume")
   _pause_resume_btn.custom_minimum_size = Vector2(124, 40)
   _pause_resume_btn.focus_mode = Control.FOCUS_ALL
   _pause_resume_btn.focus_entered.connect(_on_overlay_button_focused)
@@ -1555,7 +1555,7 @@ func _build_pause_overlay() -> void:
 
   _pause_retry_btn = Button.new()
   _pause_retry_btn.name = "PauseRetryButton"
-  _pause_retry_btn.text = "Retry"
+  _pause_retry_btn.text = AppState.t("common.retry")
   _pause_retry_btn.custom_minimum_size = Vector2(124, 40)
   _pause_retry_btn.focus_mode = Control.FOCUS_ALL
   _pause_retry_btn.focus_entered.connect(_on_overlay_button_focused)
@@ -1564,7 +1564,7 @@ func _build_pause_overlay() -> void:
 
   _pause_quit_btn = Button.new()
   _pause_quit_btn.name = "PauseQuitButton"
-  _pause_quit_btn.text = "Quit"
+  _pause_quit_btn.text = AppState.t("common.quit")
   _pause_quit_btn.custom_minimum_size = Vector2(124, 40)
   _pause_quit_btn.focus_mode = Control.FOCUS_ALL
   _pause_quit_btn.focus_entered.connect(_on_overlay_button_focused)
@@ -1572,7 +1572,7 @@ func _build_pause_overlay() -> void:
   actions.add_child(_pause_quit_btn)
 
   var hint := ButtonIcon.build_prompt_row(
-    ["@home", "/", "@b", "Resume", "·", "@a", "Select"],
+    ["@home", "/", "@b", AppState.t("player.pause_hint_resume"), "·", "@a", AppState.t("common.select")],
     18.0,
     12,
     Color(0.60, 0.66, 0.78),
@@ -2215,26 +2215,26 @@ func _handle_challenge_win() -> void:
   var total: int = int(standing.get("total", 1))
 
   _apply_result_panel_style("#4ce07a")
-  _result_title.text = "SUPER CHALLENGE COMPLETE!" if _is_playlist_mode() else "CHALLENGE COMPLETE!"
+  _result_title.text = AppState.t("player.super_challenge_complete") if _is_playlist_mode() else AppState.t("player.challenge_complete")
   _result_title.add_theme_color_override("font_color", Color("#4ce07a"))
 
   var earned_medal: String = medal_target.get_medal_for_time_ms(time_ms) if medal_target != null else ""
   if not earned_medal.is_empty():
     _result_medal_badge.set_medal(earned_medal)
-    _result_medal_label.text = "%s MEDAL!" % earned_medal.to_upper()
+    _result_medal_label.text = AppState.t("player.medal_earned", [earned_medal.to_upper()])
     var mcol := Color("#ffd166") if earned_medal == "gold" else (Color("#dce4f0") if earned_medal == "silver" else Color("#e09158"))
     _result_medal_label.add_theme_color_override("font_color", mcol)
     _result_medal_row.visible = true
   else:
     _result_medal_row.visible = false
 
-  var badge := "  (NEW BEST!)" if rank == 1 else ""
-  _result_message.text = "Time: %s  —  Rank #%d of %d%s" % [
+  var badge := AppState.t("player.new_best") if rank == 1 else ""
+  _result_message.text = AppState.t("player.result_summary", [
     UserStorage.format_time_ms(time_ms),
     rank,
     total,
     badge,
-  ]
+  ])
 
   _result_leaderboard_heading.visible = true
   _result_leaderboard_box.visible = true
@@ -2317,7 +2317,7 @@ func _advance_playlist_stage() -> void:
   _countdown_overlay.visible = true
   _countdown_dim.visible = true
   _countdown_label.add_theme_font_size_override("font_size", 42)
-  _show_countdown_text("STAGE %d/%d CLEAR!" % [cleared_num, total_stages], Color("#4ce07a"))
+  _show_countdown_text(AppState.t("player.stage_clear", [cleared_num, total_stages]), Color("#4ce07a"))
 
   await get_tree().create_timer(0.95).timeout
   if token != _countdown_token or not is_inside_tree():
@@ -2360,19 +2360,19 @@ func _handle_challenge_lose(message: String) -> void:
     _beep_player.play()
 
   _apply_result_panel_style("#e05252")
-  _result_title.text = "SUPER CHALLENGE FAILED" if _is_playlist_mode() else "CHALLENGE FAILED"
+  _result_title.text = AppState.t("player.super_challenge_failed") if _is_playlist_mode() else AppState.t("player.challenge_failed")
   _result_title.add_theme_color_override("font_color", Color("#ff6b6b"))
   _result_medal_row.visible = false
   var time_ms := int(round(_get_active_total_elapsed_sec() * 1000.0))
   if _is_playlist_mode():
-    _result_message.text = "Stage %d/%d — %s\nTime: %s" % [
+    _result_message.text = AppState.t("player.super_fail_summary", [
       _playlist_index + 1,
       _playlist_challenges.size(),
       message,
       UserStorage.format_time_ms(time_ms),
-    ]
+    ])
   else:
-    _result_message.text = "%s\nTime: %s" % [message, UserStorage.format_time_ms(time_ms)]
+    _result_message.text = AppState.t("player.fail_summary", [message, UserStorage.format_time_ms(time_ms)])
 
   _result_leaderboard_heading.visible = false
   _result_leaderboard_box.visible = false
@@ -2821,7 +2821,7 @@ func _begin_challenge_countdown() -> void:
 
   # GO! Immediately start gameplay, timer, and audio while fading "GO!" out.
   _countdown_dim.visible = false
-  _show_countdown_text("GO!", Color("#4ce07a"))
+  _show_countdown_text(AppState.t("player.go"), Color("#4ce07a"))
   _play_countdown_beep(true)
 
   _in_countdown = false
