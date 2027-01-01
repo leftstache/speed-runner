@@ -355,15 +355,18 @@ package_linux_appimage() {
   local appdir="$DIST_DIR/SpeedRunner.AppDir"
   local out_appimage="$DIST_DIR/SpeedRunner-v${version}-x86_64.AppImage"
   rm -rf "$appdir" "$out_appimage"
-  mkdir -p "$appdir/usr/bin" "$appdir/usr/share/icons/hicolor/scalable/apps"
+  mkdir -p "$appdir/usr/bin" \
+    "$appdir/usr/share/icons/hicolor/256x256/apps" \
+    "$appdir/usr/share/icons/hicolor/scalable/apps"
 
   cp -f "$BUILD_DIR/linux/"* "$appdir/usr/bin/"
   cp -f "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$appdir/usr/bin/"
   chmod +x "$appdir/usr/bin/SpeedRunner.x86_64"
 
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.desktop" "$appdir/speedrunner.desktop"
-  cp -f "$ROOT_DIR/icon.svg" "$appdir/speedrunner.svg"
-  cp -f "$ROOT_DIR/icon.svg" "$appdir/.DirIcon"
+  cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/speedrunner.png"
+  cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/.DirIcon"
+  cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/usr/share/icons/hicolor/256x256/apps/speedrunner.png"
   cp -f "$ROOT_DIR/icon.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/speedrunner.svg"
 
   cat > "$appdir/AppRun" <<'APPEOF'
