@@ -20,5 +20,6 @@ native/libretro_gdext/**/.sconsign*
 addons/libretro/bin/
 addons/godot_ai/
 
-# Exported game builds
+# Exported game builds & packaged release artifacts
 build/
+dist/
