@@ -2,6 +2,7 @@ extends Control
 
 
 const HOLD_RESET_SECONDS := 1.5
+const PLAYLISTS_GROUP_KEY := "__playlists__"
 
 enum BrowserView { GAMES, CHALLENGES }
 
@@ -12,6 +13,8 @@ var _game_groups: Array[Dictionary] = []
 var _active_game_key: String = ""
 var _selected_challenge: ChallengeData = null
 var _selected_rom_path: String = ""
+var _selected_playlist: PlaylistData = null
+var _selected_playlist_entry: Dictionary = {}
 var _last_focused_game_key: String = ""
 var _last_focused_challenge_btn: Button = null
 
@@ -111,12 +114,13 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-  if _view != BrowserView.CHALLENGES or _is_any_modal_open() or _selected_challenge == null:
+  var active_score_key := _get_selected_score_key()
+  if _view != BrowserView.CHALLENGES or _is_any_modal_open() or active_score_key.is_empty():
     _reset_hold_sec = 0.0
     _reset_hold_consumed = false
     return
 
-  var has_scores := not AppState.storage.get_top_times(_selected_challenge.get_score_key(), 1).is_empty()
+  var has_scores := not AppState.storage.get_top_times(active_score_key, 1).is_empty()
   var holding := Input.is_action_pressed("pad_l") and Input.is_action_pressed("pad_r")
   if not holding:
     _reset_hold_sec = 0.0
@@ -139,9 +143,12 @@ func _process(delta: float) -> void:
     _reset_hold_sec = 0.0
     _detail_reset_bar.visible = false
     _detail_reset_bar.value = 0.0
-    AppState.storage.clear_leaderboard(_selected_challenge.get_score_key())
-    _refresh_detail_medals(_selected_challenge)
-    _refresh_detail_leaderboard(_selected_challenge.get_score_key(), true)
+    AppState.storage.clear_leaderboard(active_score_key)
+    if _selected_playlist != null:
+      _refresh_detail_medals_for_target(_selected_playlist)
+    else:
+      _refresh_detail_medals(_selected_challenge)
+    _refresh_detail_leaderboard(active_score_key, true)
     _refresh_challenge_row_subtitles()
 
 
@@ -821,7 +828,11 @@ func _refresh_challenges_only() -> void:
     if grp.is_empty():
       _show_games_view(false)
     else:
-      var keep_id := _selected_challenge.id if _selected_challenge != null else ""
+      var keep_id := ""
+      if _selected_playlist != null:
+        keep_id = _selected_playlist.id
+      elif _selected_challenge != null:
+        keep_id = _selected_challenge.id
       _open_game_challenges(grp, keep_id)
 
 
@@ -870,6 +881,74 @@ func _rebuild_game_groups() -> void:
   _game_groups.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
     return str(a["title"]).naturalnocasecmp_to(str(b["title"])) < 0
   )
+
+  # Prepend Playlists group if the active collection defines any playlists
+  if _active_collection != null and not _active_collection.playlists.is_empty():
+    var resolved_playlists: Array[Dictionary] = []
+    var any_ready := false
+    for pl in _active_collection.playlists:
+      var entry := _resolve_playlist_entry(pl)
+      if bool(entry.get("ready", false)):
+        any_ready = true
+      resolved_playlists.append(entry)
+    if not resolved_playlists.is_empty():
+      var pl_group := {
+        "key": PLAYLISTS_GROUP_KEY,
+        "is_playlists": true,
+        "title": "Super Challenges",
+        "core": "PLAYLIST",
+        "rom_sha256": "",
+        "rom_description": "",
+        "matched_rom": "ready" if any_ready else "",
+        "playlists": resolved_playlists,
+        "challenges": [],
+      }
+      _game_groups.insert(0, pl_group)
+
+
+func _resolve_playlist_entry(pl: PlaylistData) -> Dictionary:
+  var res := pl.resolve_challenges(_challenges)
+  var resolved_challenges: Array[ChallengeData] = res["challenges"]
+  var missing_refs: Array[String] = res["missing_refs"]
+  var rom_paths: Array[String] = []
+  var missing_roms: Array[String] = []
+  var invalid_challenges: Array[String] = []
+
+  for ch in resolved_challenges:
+    if not ch.is_valid():
+      invalid_challenges.append(ch.name if not ch.name.is_empty() else ch.id)
+      rom_paths.append("")
+      continue
+    var matched := AppState.rom_library.find_rom_by_sha256(ch.rom_sha256)
+    rom_paths.append(matched)
+    if matched.is_empty():
+      var label := ch.rom_description if not ch.rom_description.is_empty() else ch.name
+      if not missing_roms.has(label):
+        missing_roms.append(label)
+
+  var ready := (not resolved_challenges.is_empty()) \
+    and missing_refs.is_empty() \
+    and missing_roms.is_empty() \
+    and invalid_challenges.is_empty()
+
+  return {
+    "playlist": pl,
+    "challenges": resolved_challenges,
+    "roms": rom_paths,
+    "missing_refs": missing_refs,
+    "missing_roms": missing_roms,
+    "invalid_challenges": invalid_challenges,
+    "icon_texture": PlaylistData.build_composite_icon(resolved_challenges, 64),
+    "ready": ready,
+  }
+
+
+func _get_selected_score_key() -> String:
+  if _selected_playlist != null:
+    return _selected_playlist.get_score_key()
+  if _selected_challenge != null:
+    return _selected_challenge.get_score_key()
+  return ""
 
 
 static func _get_challenge_display_name(ch: ChallengeData) -> String:
@@ -954,10 +1033,29 @@ func _apply_silent_focus(ctrl: Control) -> void:
 
 
 func _create_game_card(grp: Dictionary) -> Button:
-  var challenges: Array[ChallengeData] = grp["challenges"]
-  var first_ch: ChallengeData = challenges[0]
+  var is_playlists := bool(grp.get("is_playlists", false))
+  var first_cover_tex: Texture2D = null
+  var first_icon_tex: Texture2D = null
   var matched_rom: String = str(grp["matched_rom"])
   var is_missing := matched_rom.is_empty()
+  var count_str := ""
+  var plat_str := ""
+
+  if is_playlists:
+    var pl_entries: Array = grp.get("playlists", [])
+    if not pl_entries.is_empty():
+      var first_pl: Dictionary = pl_entries[0]
+      first_icon_tex = first_pl.get("icon_texture", null)
+      first_cover_tex = first_icon_tex
+    count_str = "%d Super Challenge%s" % [pl_entries.size(), "" if pl_entries.size() == 1 else "s"]
+    plat_str = "MULTI-GAME"
+  else:
+    var challenges: Array[ChallengeData] = grp["challenges"]
+    var first_ch: ChallengeData = challenges[0]
+    first_icon_tex = first_ch.icon_texture
+    first_cover_tex = first_ch.banner_texture if first_ch.banner_texture != null else first_ch.icon_texture
+    count_str = "%d Challenge%s" % [challenges.size(), "" if challenges.size() == 1 else "s"]
+    plat_str = _format_platform_badge(str(grp["core"]))
 
   var btn := Button.new()
   btn.name = "GameCard_" + ChallengeExporter.slugify(str(grp["title"]))
@@ -967,8 +1065,8 @@ func _create_game_card(grp: Dictionary) -> Button:
   btn.clip_contents = true
 
   var normal := StyleBoxFlat.new()
-  normal.bg_color = Color("#2a1b20") if is_missing else Color("#181d2c")
-  normal.border_color = Color("#d96b4e") if is_missing else Color("#313b59")
+  normal.bg_color = Color("#2a1b20") if is_missing else (Color("#172233") if is_playlists else Color("#181d2c"))
+  normal.border_color = Color("#d96b4e") if is_missing else (Color("#4b88c9") if is_playlists else Color("#313b59"))
   normal.set_border_width_all(2)
   normal.set_corner_radius_all(12)
   normal.set_content_margin_all(10)
@@ -993,7 +1091,7 @@ func _create_game_card(grp: Dictionary) -> Button:
   vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
   btn.add_child(vbox)
 
-  # Cover art from first challenge (prefer banner, fallback to icon)
+  # Cover art from first challenge or playlist composite icon
   var art_bg := ColorRect.new()
   art_bg.color = Color("#0c0f17")
   art_bg.custom_minimum_size = Vector2(0, 126)
@@ -1008,7 +1106,7 @@ func _create_game_card(grp: Dictionary) -> Button:
   cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
   cover.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
   cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
-  cover.texture = first_ch.banner_texture if first_ch.banner_texture != null else first_ch.icon_texture
+  cover.texture = first_cover_tex
   art_bg.add_child(cover)
 
   # Title + small icon row
@@ -1017,13 +1115,13 @@ func _create_game_card(grp: Dictionary) -> Button:
   info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
   vbox.add_child(info_row)
 
-  if first_ch.icon_texture != null:
+  if first_icon_tex != null:
     var small_icon := TextureRect.new()
     small_icon.custom_minimum_size = Vector2(40, 40)
     small_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
     small_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
     small_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-    small_icon.texture = first_ch.icon_texture
+    small_icon.texture = first_icon_tex
     small_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
     info_row.add_child(small_icon)
 
@@ -1042,8 +1140,6 @@ func _create_game_card(grp: Dictionary) -> Button:
   title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
   text_col.add_child(title_lbl)
 
-  var count_str := "%d Challenge%s" % [challenges.size(), "" if challenges.size() == 1 else "s"]
-  var plat_str := _format_platform_badge(str(grp["core"]))
   var sub_lbl := Label.new()
   sub_lbl.clip_text = true
   sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1054,7 +1150,7 @@ func _create_game_card(grp: Dictionary) -> Button:
     sub_lbl.modulate = Color(1.0, 0.72, 0.45)
   else:
     sub_lbl.text = "%s · %s" % [plat_str, count_str]
-    sub_lbl.modulate = Color(0.52, 0.90, 0.72)
+    sub_lbl.modulate = Color(0.55, 0.85, 1.0) if is_playlists else Color(0.52, 0.90, 0.72)
   text_col.add_child(sub_lbl)
 
   btn.focus_entered.connect(func() -> void:
@@ -1079,6 +1175,8 @@ func _show_games_view(play_back_sfx: bool = true) -> void:
   _active_game_key = ""
   _selected_challenge = null
   _selected_rom_path = ""
+  _selected_playlist = null
+  _selected_playlist_entry = {}
   AppState.last_browser_game_key = ""
   AppState.last_browser_challenge_id = ""
   _back_btn.text = "← Menu"
@@ -1108,6 +1206,24 @@ func _open_game_challenges(grp: Dictionary, select_challenge_id: String = "") ->
     _challenge_list_box.remove_child(child)
     child.queue_free()
   _challenge_row_buttons.clear()
+
+  if bool(grp.get("is_playlists", false)):
+    var pl_entries: Array = grp.get("playlists", [])
+    var pl_idx := 0
+    for i in range(pl_entries.size()):
+      var pl_entry: Dictionary = pl_entries[i]
+      var pl: PlaylistData = pl_entry["playlist"]
+      var row_btn := _create_playlist_row(pl_entry)
+      _challenge_list_box.add_child(row_btn)
+      _challenge_row_buttons.append(row_btn)
+      if not select_challenge_id.is_empty() and pl.id == select_challenge_id:
+        pl_idx = i
+
+    if not _challenge_row_buttons.is_empty():
+      _select_playlist_for_detail(pl_entries[pl_idx], _challenge_row_buttons[pl_idx])
+      if not _is_any_modal_open() and not _top_bar_focus_active:
+        _focus_silently(_challenge_row_buttons[pl_idx])
+    return
 
   var challenges: Array[ChallengeData] = grp["challenges"]
   var matched_rom: String = str(grp["matched_rom"])
@@ -1285,19 +1401,266 @@ func _update_row_sub_label(sub_lbl: Label, row_medal: MedalBadge, check_overlay:
     row_medal.set_medal(challenge.get_medal_for_time_ms(best_ms))
 
 
+func _create_playlist_row(pl_entry: Dictionary) -> Button:
+  var pl: PlaylistData = pl_entry["playlist"]
+  var btn := Button.new()
+  btn.name = "PlaylistRow_" + pl.id
+  btn.custom_minimum_size = Vector2(0, 68)
+  btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  btn.clip_contents = true
+  btn.focus_mode = Control.FOCUS_ALL
+
+  var normal := StyleBoxFlat.new()
+  normal.bg_color = Color("#1d2132")
+  normal.border_color = Color("#2c344d")
+  normal.set_border_width_all(1)
+  normal.set_corner_radius_all(8)
+  normal.set_content_margin_all(8)
+
+  var active := StyleBoxFlat.new()
+  active.bg_color = Color("#26304b")
+  active.border_color = Color("#5ce1e6")
+  active.set_border_width_all(2)
+  active.set_corner_radius_all(8)
+  active.set_content_margin_all(8)
+
+  btn.add_theme_stylebox_override("normal", normal)
+  btn.add_theme_stylebox_override("hover", active)
+  btn.add_theme_stylebox_override("focus", active)
+  btn.add_theme_stylebox_override("pressed", active)
+
+  var hbox := HBoxContainer.new()
+  hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+  hbox.offset_left = 8
+  hbox.offset_right = -8
+  hbox.offset_top = 6
+  hbox.offset_bottom = -6
+  hbox.add_theme_constant_override("separation", 10)
+  hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  btn.add_child(hbox)
+
+  var icon_wrap := Control.new()
+  icon_wrap.name = "RowIconWrap"
+  icon_wrap.custom_minimum_size = Vector2(52, 52)
+  icon_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+  icon_wrap.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+  icon_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  hbox.add_child(icon_wrap)
+
+  var icon_rect := TextureRect.new()
+  icon_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+  icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+  icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+  icon_rect.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+  icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  icon_rect.texture = pl_entry.get("icon_texture", null)
+  icon_wrap.add_child(icon_rect)
+
+  var check_overlay := TextureRect.new()
+  check_overlay.name = "BeatenCheckOverlay"
+  check_overlay.texture = MedalBadge.get_checkmark_texture()
+  check_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+  check_overlay.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+  check_overlay.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+  check_overlay.offset_left = -20
+  check_overlay.offset_top = -20
+  check_overlay.offset_right = 2
+  check_overlay.offset_bottom = 2
+  check_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  check_overlay.visible = false
+  icon_wrap.add_child(check_overlay)
+
+  var text_col := VBoxContainer.new()
+  text_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  text_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+  text_col.add_theme_constant_override("separation", 3)
+  text_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  hbox.add_child(text_col)
+
+  var name_lbl := Label.new()
+  name_lbl.text = pl.name
+  name_lbl.clip_text = true
+  name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+  name_lbl.add_theme_font_size_override("font_size", 15)
+  name_lbl.add_theme_color_override("font_color", Color("#f2f5ff"))
+  name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  text_col.add_child(name_lbl)
+
+  var sub_row := HBoxContainer.new()
+  sub_row.add_theme_constant_override("separation", 5)
+  sub_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  text_col.add_child(sub_row)
+
+  var row_medal := MedalBadge.new("", 16.0)
+  row_medal.name = "RowMedalBadge"
+  sub_row.add_child(row_medal)
+
+  var sub_lbl := Label.new()
+  sub_lbl.name = "RowSubLabel"
+  sub_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  sub_lbl.clip_text = true
+  sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+  sub_lbl.add_theme_font_size_override("font_size", 12)
+  sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  sub_row.add_child(sub_lbl)
+  _update_playlist_row_sub_label(sub_lbl, row_medal, check_overlay, pl_entry)
+
+  btn.set_meta("playlist_entry", pl_entry)
+  btn.set_meta("sub_lbl", sub_lbl)
+  btn.set_meta("row_medal", row_medal)
+  btn.set_meta("row_check", check_overlay)
+
+  btn.focus_entered.connect(func() -> void:
+    if not _suppress_focus_sfx:
+      AppState.play_ui_sfx("move")
+    _select_playlist_for_detail(pl_entry, btn)
+    call_deferred("_scroll_control_into_view", _challenge_list_scroll, btn, 10.0)
+  )
+  btn.mouse_entered.connect(func() -> void:
+    _select_playlist_for_detail(pl_entry, btn)
+  )
+  btn.pressed.connect(func() -> void:
+    _select_playlist_for_detail(pl_entry, btn)
+    if bool(pl_entry.get("ready", false)):
+      _on_play_selected_challenge()
+  )
+  return btn
+
+
+func _update_playlist_row_sub_label(sub_lbl: Label, row_medal: MedalBadge, check_overlay: TextureRect, pl_entry: Dictionary) -> void:
+  var pl: PlaylistData = pl_entry["playlist"]
+  var ready := bool(pl_entry.get("ready", false))
+  var best := AppState.storage.get_top_times(pl.get_score_key(), 1)
+  if check_overlay != null:
+    check_overlay.visible = ready and not best.is_empty()
+  var missing_refs: Array = pl_entry.get("missing_refs", [])
+  var missing_roms: Array = pl_entry.get("missing_roms", [])
+  var invalid_ch: Array = pl_entry.get("invalid_challenges", [])
+  if not missing_refs.is_empty() or not invalid_ch.is_empty():
+    sub_lbl.text = "Missing/Invalid Challenge"
+    sub_lbl.modulate = Color(1.0, 0.55, 0.55)
+    row_medal.set_medal("")
+    return
+  if not missing_roms.is_empty():
+    sub_lbl.text = "Missing ROM (%d)" % missing_roms.size()
+    sub_lbl.modulate = Color(1.0, 0.72, 0.45)
+    row_medal.set_medal("")
+    return
+  if best.is_empty():
+    var stage_count := (pl_entry.get("challenges", []) as Array).size()
+    sub_lbl.text = "%d Stage%s · No times yet" % [stage_count, "" if stage_count == 1 else "s"]
+    sub_lbl.modulate = Color(0.62, 0.68, 0.78)
+    row_medal.set_medal("")
+  else:
+    var best_ms := int(best[0].get("time_ms", 0))
+    sub_lbl.text = "Best: %s" % UserStorage.format_time_ms(best_ms)
+    sub_lbl.modulate = Color(0.45, 0.92, 0.68)
+    row_medal.set_medal(pl.get_medal_for_time_ms(best_ms))
+
+
+func _select_playlist_for_detail(pl_entry: Dictionary, source_btn: Button) -> void:
+  var pl: PlaylistData = pl_entry["playlist"]
+  var challenges: Array[ChallengeData] = pl_entry["challenges"]
+  var missing_refs: Array = pl_entry.get("missing_refs", [])
+  var missing_roms: Array = pl_entry.get("missing_roms", [])
+  var invalid_ch: Array = pl_entry.get("invalid_challenges", [])
+  var ready := bool(pl_entry.get("ready", false))
+
+  _selected_challenge = null
+  _selected_rom_path = ""
+  _selected_playlist = pl
+  _selected_playlist_entry = pl_entry
+  _last_focused_challenge_btn = source_btn
+  AppState.last_browser_challenge_id = pl.id
+
+  var art: Texture2D = pl_entry.get("icon_texture", null)
+  _detail_banner.texture = art
+  _detail_banner.get_parent().visible = (art != null)
+  _detail_title.text = pl.name
+
+  var platforms: PackedStringArray = []
+  for ch in challenges:
+    var p := _format_platform_badge(ch.core)
+    if not p.is_empty() and not platforms.has(p):
+      platforms.append(p)
+  var plat_summary := " / ".join(platforms) if not platforms.is_empty() else "Super Challenge"
+  _detail_core_badge.text = "%d Stage%s · %s" % [challenges.size(), "" if challenges.size() == 1 else "s", plat_summary]
+  _detail_limit_badge.visible = false
+
+  var desc_lines: PackedStringArray = []
+  if not pl.details.is_empty():
+    desc_lines.append(pl.details)
+    desc_lines.append("")
+  desc_lines.append("Stages:")
+  for i in range(challenges.size()):
+    var ch := challenges[i]
+    desc_lines.append("%d. %s" % [i + 1, _get_challenge_display_name(ch)])
+  if not missing_refs.is_empty():
+    for mref in missing_refs:
+      desc_lines.append("• Missing: %s" % str(mref))
+  _detail_details.text = "\n".join(desc_lines)
+
+  var rom_style := StyleBoxFlat.new()
+  rom_style.set_corner_radius_all(6)
+  rom_style.set_content_margin_all(8)
+  rom_style.set_border_width_all(1)
+
+  if not missing_refs.is_empty():
+    rom_style.bg_color = Color("#3a1b1f")
+    rom_style.border_color = Color("#e05252")
+    _detail_rom_label.text = "Missing challenge(s): %s" % ", ".join(PackedStringArray(missing_refs))
+    _detail_play_btn.disabled = true
+  elif not invalid_ch.is_empty():
+    rom_style.bg_color = Color("#3a1b1f")
+    rom_style.border_color = Color("#e05252")
+    _detail_rom_label.text = "Invalid challenge(s): %s" % ", ".join(PackedStringArray(invalid_ch))
+    _detail_play_btn.disabled = true
+  elif not missing_roms.is_empty():
+    rom_style.bg_color = Color("#352218")
+    rom_style.border_color = Color("#e08b4f")
+    _detail_rom_label.text = "Missing ROM(s): %s" % ", ".join(PackedStringArray(missing_roms))
+    _detail_play_btn.disabled = true
+  elif not ready:
+    rom_style.bg_color = Color("#3a1b1f")
+    rom_style.border_color = Color("#e05252")
+    _detail_rom_label.text = "Super Challenge has no playable challenges."
+    _detail_play_btn.disabled = true
+  else:
+    rom_style.bg_color = Color("#162920")
+    rom_style.border_color = Color("#3c9e64")
+    _detail_rom_label.text = "All %d stage ROM(s) ready" % challenges.size()
+    _detail_play_btn.disabled = false
+
+  _detail_rom_panel.add_theme_stylebox_override("panel", rom_style)
+  _refresh_detail_medals_for_target(pl)
+
+  _reset_hold_sec = 0.0
+  _reset_hold_consumed = false
+  _detail_reset_bar.visible = false
+  _detail_reset_bar.value = 0.0
+  _refresh_detail_leaderboard(pl.get_score_key(), false)
+  _detail_scroll.scroll_vertical = 0
+
+
 func _refresh_challenge_row_subtitles() -> void:
   for btn in _challenge_row_buttons:
     if not is_instance_valid(btn):
       continue
-    var ch: ChallengeData = btn.get_meta("challenge")
-    var rom: String = str(btn.get_meta("matched_rom"))
     var lbl: Label = btn.get_meta("sub_lbl")
     var medal: MedalBadge = btn.get_meta("row_medal")
     var check: TextureRect = btn.get_meta("row_check")
-    _update_row_sub_label(lbl, medal, check, ch, rom)
+    if btn.has_meta("playlist_entry"):
+      var pl_entry: Dictionary = btn.get_meta("playlist_entry")
+      _update_playlist_row_sub_label(lbl, medal, check, pl_entry)
+    else:
+      var ch: ChallengeData = btn.get_meta("challenge")
+      var rom: String = str(btn.get_meta("matched_rom"))
+      _update_row_sub_label(lbl, medal, check, ch, rom)
 
 
 func _select_challenge_for_detail(challenge: ChallengeData, matched_rom: String, source_btn: Button) -> void:
+  _selected_playlist = null
+  _selected_playlist_entry = {}
   _selected_challenge = challenge
   _selected_rom_path = matched_rom
   _last_focused_challenge_btn = source_btn
@@ -1360,23 +1723,27 @@ func _select_challenge_for_detail(challenge: ChallengeData, matched_rom: String,
 
 
 func _refresh_detail_medals(challenge: ChallengeData) -> void:
+  _refresh_detail_medals_for_target(challenge)
+
+
+func _refresh_detail_medals_for_target(target: Variant) -> void:
   for child in _detail_medals_row.get_children():
     _detail_medals_row.remove_child(child)
     child.queue_free()
-  if challenge == null or not challenge.has_medals():
+  if target == null or not target.has_medals():
     _detail_medals_row.visible = false
     return
 
-  var best := AppState.storage.get_top_times(challenge.get_score_key(), 1)
+  var best := AppState.storage.get_top_times(target.get_score_key(), 1)
   var best_ms := int(best[0].get("time_ms", -1)) if not best.is_empty() else -1
   for pair in [
-    ["gold", challenge.gold_time_seconds],
-    ["silver", challenge.silver_time_seconds],
-    ["bronze", challenge.bronze_time_seconds],
+    ["gold", target.gold_time_seconds],
+    ["silver", target.silver_time_seconds],
+    ["bronze", target.bronze_time_seconds],
   ]:
     var tier: String = str(pair[0])
     var sec_v: float = float(pair[1])
-    if sec_v <= 0.0 or not challenge.has_earned_medal(tier, best_ms):
+    if sec_v <= 0.0 or not target.has_earned_medal(tier, best_ms):
       continue
     var item := HBoxContainer.new()
     item.add_theme_constant_override("separation", 5)
@@ -1438,10 +1805,13 @@ func _refresh_detail_leaderboard(challenge_key: String, just_cleared: bool) -> v
       if i == 0:
         row_lbl.add_theme_color_override("font_color", Color("#ffd166"))
       row_hbox.add_child(row_lbl)
-      if _selected_challenge != null:
-        var tier := _selected_challenge.get_medal_for_time_ms(t_ms)
-        if not tier.is_empty():
-          row_hbox.add_child(MedalBadge.new(tier, 20.0))
+      var medal_tier := ""
+      if _selected_playlist != null:
+        medal_tier = _selected_playlist.get_medal_for_time_ms(t_ms)
+      elif _selected_challenge != null:
+        medal_tier = _selected_challenge.get_medal_for_time_ms(t_ms)
+      if not medal_tier.is_empty():
+        row_hbox.add_child(MedalBadge.new(medal_tier, 20.0))
       _detail_leaderboard_box.add_child(row_hbox)
     _set_detail_reset_hint_mode(1)
 
@@ -1914,6 +2284,17 @@ func _close_collections_modal() -> void:
 
 
 func _on_play_selected_challenge() -> void:
+  if _selected_playlist != null and bool(_selected_playlist_entry.get("ready", false)):
+    var pl_challenges: Array[ChallengeData] = _selected_playlist_entry["challenges"]
+    var pl_roms: Array[String] = _selected_playlist_entry["roms"]
+    if pl_challenges.is_empty() or pl_roms.size() != pl_challenges.size():
+      return
+    AppState.play_ui_sfx("confirm")
+    AppState.last_browser_game_key = PLAYLISTS_GROUP_KEY
+    AppState.last_browser_challenge_id = _selected_playlist.id
+    AppState.select_playlist_for_play(_selected_playlist, pl_challenges, pl_roms)
+    get_tree().change_scene_to_file("res://scenes/emulator_player.tscn")
+    return
   if _selected_challenge == null or _selected_rom_path.is_empty():
     return
   AppState.play_ui_sfx("confirm")

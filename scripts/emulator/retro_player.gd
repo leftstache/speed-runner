@@ -123,6 +123,12 @@ const NES_ACTION_TO_BUTTON := {
 
 var host: LibretroHost
 var _active_challenge: ChallengeData = null
+var _active_playlist: PlaylistData = null
+var _playlist_challenges: Array[ChallengeData] = []
+var _playlist_roms: Array[String] = []
+var _playlist_index: int = 0
+var _playlist_accumulated_sec: float = 0.0
+var _playlist_transitioning: bool = false
 var _rule_engine: RuleEngine = null
 var _current_core_name: String = DEFAULT_CORE
 var _current_rom_path: String = ""
@@ -292,7 +298,24 @@ func _ready() -> void:
   _build_studio_export_modal()
   _build_rewind_shader()
 
-  if AppState.active_challenge != null and not AppState.active_rom_path.is_empty():
+  if AppState.active_playlist != null and not AppState.active_playlist_challenges.is_empty():
+    _active_playlist = AppState.active_playlist
+    _playlist_challenges = AppState.active_playlist_challenges.duplicate()
+    _playlist_roms = AppState.active_playlist_roms.duplicate()
+    _playlist_index = 0
+    _playlist_accumulated_sec = 0.0
+    _playlist_transitioning = false
+    _active_challenge = _playlist_challenges[0]
+    _rule_engine = RuleEngine.new(_active_challenge)
+    if _rule_engine.has_errors():
+      push_warning("SpeedRunner | Rule compile errors: %s" % "; ".join(_rule_engine.compile_errors))
+    _set_creator_tools_visible(false)
+    _setup_challenge_play_layout()
+    _update_timer_label()
+    if start_rom(_active_challenge.core, _playlist_roms[0], PackedByteArray()):
+      _update_emulator_canvas_size()
+      _begin_challenge_countdown()
+  elif AppState.active_challenge != null and not AppState.active_rom_path.is_empty():
     _active_challenge = AppState.active_challenge
     _rule_engine = RuleEngine.new(_active_challenge)
     if _rule_engine.has_errors():
@@ -365,7 +388,7 @@ func _process(delta: float) -> void:
     _set_controller_indicator_mask(0)
     return
 
-  if _active_challenge != null and _run_active:
+  if _active_challenge != null and _run_active and not _playlist_transitioning:
     var freeze_timer := (_rule_engine != null and _rule_engine.is_pending() and _rule_engine.get_pending_status() != RuleEngine.STATUS_REWIND)
     if not freeze_timer:
       _run_elapsed_sec += delta
@@ -512,7 +535,7 @@ func _unhandled_input(event: InputEvent) -> void:
   if _active_challenge != null and not _result_showing and not _pause_showing:
     if _is_home_button_event(event) or event.is_action_pressed("ui_cancel"):
       get_viewport().set_input_as_handled()
-      if not _in_countdown and host.is_running():
+      if not _in_countdown and not _playlist_transitioning and host.is_running():
         _open_pause_overlay()
       return
 
@@ -1038,6 +1061,30 @@ func _setup_challenge_play_layout() -> void:
   call_deferred("_update_emulator_canvas_size")
 
 
+func _is_playlist_mode() -> bool:
+  return _active_playlist != null and not _playlist_challenges.is_empty()
+
+
+func _get_active_score_key() -> String:
+  if _is_playlist_mode():
+    return _active_playlist.get_score_key()
+  if _active_challenge != null:
+    return _active_challenge.get_score_key()
+  return ""
+
+
+func _get_active_medal_target() -> Variant:
+  if _is_playlist_mode():
+    return _active_playlist
+  return _active_challenge
+
+
+func _get_active_total_elapsed_sec() -> float:
+  if _is_playlist_mode():
+    return _playlist_accumulated_sec + _run_elapsed_sec
+  return _run_elapsed_sec
+
+
 func _refresh_sidebar_metadata() -> void:
   if _active_challenge == null:
     return
@@ -1046,26 +1093,38 @@ func _refresh_sidebar_metadata() -> void:
     _sidebar_icon_rect.texture = icon_tex
     _sidebar_icon_frame.visible = (icon_tex != null)
   if _sidebar_name_label != null:
-    _sidebar_name_label.text = _active_challenge.name
+    if _is_playlist_mode():
+      _sidebar_name_label.text = "%s\nStage %d / %d: %s" % [
+        _active_playlist.name,
+        _playlist_index + 1,
+        _playlist_challenges.size(),
+        _active_challenge.name,
+      ]
+    else:
+      _sidebar_name_label.text = _active_challenge.name
   if _sidebar_desc_label != null:
     _sidebar_desc_label.text = _active_challenge.details if not _active_challenge.details.is_empty() else ""
   if _timer_caption_label != null:
-    _timer_caption_label.text = "TIME REMAINING" if _active_challenge.has_time_limit() else "TIME"
+    if _is_playlist_mode():
+      _timer_caption_label.text = "TOTAL TIME"
+    else:
+      _timer_caption_label.text = "TIME REMAINING" if _active_challenge.has_time_limit() else "TIME"
+  var medal_target: Variant = _get_active_medal_target()
   if _sidebar_medals_row != null:
     for child in _sidebar_medals_row.get_children():
       _sidebar_medals_row.remove_child(child)
       child.queue_free()
-    if _active_challenge.has_medals():
-      var best := AppState.storage.get_top_times(_active_challenge.get_score_key(), 1)
+    if medal_target != null and medal_target.has_medals():
+      var best := AppState.storage.get_top_times(_get_active_score_key(), 1)
       var best_ms := int(best[0].get("time_ms", -1)) if not best.is_empty() else -1
       for pair in [
-        ["gold", _active_challenge.gold_time_seconds],
-        ["silver", _active_challenge.silver_time_seconds],
-        ["bronze", _active_challenge.bronze_time_seconds],
+        ["gold", medal_target.gold_time_seconds],
+        ["silver", medal_target.silver_time_seconds],
+        ["bronze", medal_target.bronze_time_seconds],
       ]:
         var tier: String = str(pair[0])
         var sec_v: float = float(pair[1])
-        if sec_v <= 0.0 or not _active_challenge.has_earned_medal(tier, best_ms):
+        if sec_v <= 0.0 or not medal_target.has_earned_medal(tier, best_ms):
           continue
         var item := HBoxContainer.new()
         item.add_theme_constant_override("separation", 4)
@@ -1084,6 +1143,19 @@ func _refresh_sidebar_metadata() -> void:
 
 
 func _reload_active_challenge_from_disk() -> void:
+  if _is_playlist_mode():
+    for i in range(_playlist_challenges.size()):
+      var ch := _playlist_challenges[i]
+      if ch != null and not ch.file_path.is_empty():
+        var reloaded := ChallengeLoader.load_challenge(ch.file_path)
+        if reloaded != null and reloaded.is_valid():
+          _playlist_challenges[i] = reloaded
+    _active_challenge = _playlist_challenges[_playlist_index]
+    _rule_engine = RuleEngine.new(_active_challenge)
+    if _rule_engine.has_errors():
+      push_warning("SpeedRunner | Rule compile errors on playlist reload: %s" % "; ".join(_rule_engine.compile_errors))
+    _refresh_sidebar_metadata()
+    return
   if _active_challenge == null or _active_challenge.file_path.is_empty():
     return
   var fresh := ChallengeLoader.load_challenge(_active_challenge.file_path)
@@ -1100,11 +1172,32 @@ func _reload_active_challenge_from_disk() -> void:
   print("SpeedRunner | Reloaded challenge '%s' from disk" % _active_challenge.file_path.get_file())
 
 
+func _restart_playlist_from_stage_zero() -> void:
+  if not _is_playlist_mode():
+    return
+  _cancel_countdown()
+  _cancel_rewind()
+  _playlist_transitioning = false
+  var need_reload_rom := (_playlist_index != 0)
+  _playlist_index = 0
+  _playlist_accumulated_sec = 0.0
+  _run_elapsed_sec = 0.0
+  _reload_active_challenge_from_disk()
+  if need_reload_rom or not host.is_running():
+    if not start_rom(_active_challenge.core, _playlist_roms[0], PackedByteArray()):
+      _handle_challenge_lose("Failed to load stage 1.")
+      return
+    _update_emulator_canvas_size()
+  _refresh_sidebar_metadata()
+  _begin_challenge_countdown()
+
+
 func _refresh_sidebar_best_time() -> void:
-  if _active_challenge == null:
+  var score_key := _get_active_score_key()
+  if score_key.is_empty():
     _cached_best_time_ms = -1
     return
-  var top_times := AppState.storage.get_top_times(_active_challenge.get_score_key(), 3)
+  var top_times := AppState.storage.get_top_times(score_key, 3)
   if top_times.is_empty():
     _cached_best_time_ms = -1
     if _sidebar_best_label != null:
@@ -1137,6 +1230,7 @@ func _refresh_sidebar_top_scores(top_times: Array) -> void:
   const RANK_MEDAL_SIZES := [24.0, 20.0, 16.0]
   const RANK_COLORS := [Color("#ffd166"), Color("#e2e8f5"), Color("#a6b2c8")]
 
+  var medal_target: Variant = _get_active_medal_target()
   var count := mini(3, top_times.size())
   for i in range(count):
     var t_ms := int(top_times[i].get("time_ms", 0))
@@ -1161,8 +1255,8 @@ func _refresh_sidebar_top_scores(top_times: Array) -> void:
     time_lbl.add_theme_color_override("font_color", col)
     row.add_child(time_lbl)
 
-    if _active_challenge != null:
-      var tier := _active_challenge.get_medal_for_time_ms(t_ms)
+    if medal_target != null:
+      var tier: String = medal_target.get_medal_for_time_ms(t_ms)
       if not tier.is_empty():
         row.add_child(MedalBadge.new(tier, msize))
 
@@ -1539,8 +1633,11 @@ func _on_pause_retry_pressed() -> void:
   if not mute_button.button_pressed:
     AppState.play_ui_sfx("confirm")
   _hide_pause_overlay()
-  _reload_active_challenge_from_disk()
-  _begin_challenge_countdown()
+  if _is_playlist_mode():
+    _restart_playlist_from_stage_zero()
+  else:
+    _reload_active_challenge_from_disk()
+    _begin_challenge_countdown()
 
 
 func _on_pause_quit_pressed() -> void:
@@ -2037,9 +2134,10 @@ func _set_result_reset_hint_mode(mode: int) -> void:
 
 
 func _update_score_reset_hold(delta: float) -> void:
-  if not _result_is_win or _active_challenge == null:
+  var score_key := _get_active_score_key()
+  if not _result_is_win or score_key.is_empty():
     return
-  var has_scores := not AppState.storage.get_top_times(_active_challenge.get_score_key(), 1).is_empty()
+  var has_scores := not AppState.storage.get_top_times(score_key, 1).is_empty()
   var holding := Input.is_action_pressed("pad_l") and Input.is_action_pressed("pad_r")
   if not holding:
     _score_reset_hold_sec = 0.0
@@ -2062,7 +2160,7 @@ func _update_score_reset_hold(delta: float) -> void:
     _score_reset_hold_sec = 0.0
     _result_reset_bar.visible = false
     _result_reset_bar.value = 0.0
-    AppState.storage.clear_leaderboard(_active_challenge.get_score_key())
+    AppState.storage.clear_leaderboard(score_key)
     _refresh_sidebar_metadata()
     for child in _result_leaderboard_box.get_children():
       child.queue_free()
@@ -2072,7 +2170,7 @@ func _update_score_reset_hold(delta: float) -> void:
     cleared_lbl.modulate = Color(1.0, 0.75, 0.5)
     _result_leaderboard_box.add_child(cleared_lbl)
     _set_result_reset_hint_mode(0)
-    print("SpeedRunner | Cleared leaderboard for '%s'" % _active_challenge.id)
+    print("SpeedRunner | Cleared leaderboard for '%s'" % score_key)
 
 
 func _apply_result_panel_style(border_hex: String) -> void:
@@ -2086,7 +2184,10 @@ func _apply_result_panel_style(border_hex: String) -> void:
 
 
 func _handle_challenge_win() -> void:
-  if not _run_active or _result_showing:
+  if not _run_active or _result_showing or _playlist_transitioning:
+    return
+  if _is_playlist_mode() and _playlist_index + 1 < _playlist_challenges.size():
+    _advance_playlist_stage()
     return
   _run_active = false
   _result_showing = true
@@ -2104,17 +2205,20 @@ func _handle_challenge_win() -> void:
     _beep_player.stream = _win_fanfare_wav
     _beep_player.play()
 
-  var time_ms := int(round(_run_elapsed_sec * 1000.0))
-  var standing := AppState.storage.record_time(_active_challenge.get_score_key(), time_ms)
+  var total_elapsed_sec := _get_active_total_elapsed_sec()
+  var time_ms := int(round(total_elapsed_sec * 1000.0))
+  var score_key := _get_active_score_key()
+  var medal_target: Variant = _get_active_medal_target()
+  var standing := AppState.storage.record_time(score_key, time_ms)
   _refresh_sidebar_metadata()
   var rank: int = int(standing.get("rank", 1))
   var total: int = int(standing.get("total", 1))
 
   _apply_result_panel_style("#4ce07a")
-  _result_title.text = "CHALLENGE COMPLETE!"
+  _result_title.text = "SUPER CHALLENGE COMPLETE!" if _is_playlist_mode() else "CHALLENGE COMPLETE!"
   _result_title.add_theme_color_override("font_color", Color("#4ce07a"))
 
-  var earned_medal := _active_challenge.get_medal_for_time_ms(time_ms)
+  var earned_medal: String = medal_target.get_medal_for_time_ms(time_ms) if medal_target != null else ""
   if not earned_medal.is_empty():
     _result_medal_badge.set_medal(earned_medal)
     _result_medal_label.text = "%s MEDAL!" % earned_medal.to_upper()
@@ -2145,7 +2249,7 @@ func _handle_challenge_win() -> void:
       var row: Dictionary = row_v
       var is_cur := bool(row.get("is_current", false))
       var row_time_ms := int(row.get("time_ms", 0))
-      var row_medal := _active_challenge.get_medal_for_time_ms(row_time_ms)
+      var row_medal: String = medal_target.get_medal_for_time_ms(row_time_ms) if medal_target != null else ""
       var row_hbox := HBoxContainer.new()
       row_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
       row_hbox.add_theme_constant_override("separation", 6)
@@ -2171,12 +2275,71 @@ func _handle_challenge_win() -> void:
   _result_backdrop.visible = true
   _set_background_modal_blocked(true)
   _focus_result_retry_after_grace()
+  var win_label := _active_playlist.name if _is_playlist_mode() else _active_challenge.name
   print("SpeedRunner | WIN '%s' in %s (Rank #%d/%d)" % [
-    _active_challenge.name,
+    win_label,
     UserStorage.format_time_ms(time_ms),
     rank,
     total,
   ])
+
+
+func _advance_playlist_stage() -> void:
+  # Freeze timer cleanly at the exact stage completion timestamp
+  _playlist_accumulated_sec += _run_elapsed_sec
+  _run_elapsed_sec = 0.0
+  _run_active = false
+  _playlist_transitioning = true
+  _update_timer_label()
+
+  _cancel_rewind()
+  _set_mission_failed_indicator(false)
+  if _cheer_overlay != null:
+    _cheer_overlay.clear_effects()
+
+  host.clear_inputs()
+  host.set_speed_scale(1.0)
+  _studio_paused = false
+  host.set_paused(true)
+  audio_player.stream_paused = true
+
+  if not mute_button.button_pressed and _beep_player != null:
+    _beep_player.stream = _beep_high_wav
+    _beep_player.play()
+
+  var cleared_num := _playlist_index + 1
+  var total_stages := _playlist_challenges.size()
+  var next_ch := _playlist_challenges[_playlist_index + 1]
+  var next_rom := _playlist_roms[_playlist_index + 1]
+
+  _countdown_token += 1
+  var token := _countdown_token
+  _countdown_overlay.visible = true
+  _countdown_dim.visible = true
+  _countdown_label.add_theme_font_size_override("font_size", 42)
+  _show_countdown_text("STAGE %d/%d CLEAR!" % [cleared_num, total_stages], Color("#4ce07a"))
+
+  await get_tree().create_timer(0.95).timeout
+  if token != _countdown_token or not is_inside_tree():
+    return
+
+  _playlist_index += 1
+  _active_challenge = next_ch
+  _rule_engine = RuleEngine.new(_active_challenge)
+  if _rule_engine.has_errors():
+    push_warning("SpeedRunner | Rule compile errors on playlist stage %d: %s" % [_playlist_index + 1, "; ".join(_rule_engine.compile_errors)])
+
+  if not start_rom(_active_challenge.core, next_rom, PackedByteArray()):
+    _playlist_transitioning = false
+    _countdown_overlay.visible = false
+    _run_active = true
+    _handle_challenge_lose("Failed to load stage %d (%s)." % [_playlist_index + 1, next_ch.name])
+    return
+
+  _update_emulator_canvas_size()
+  _refresh_sidebar_metadata()
+  _playlist_transitioning = false
+  _begin_challenge_countdown()
 
 
 func _handle_challenge_lose(message: String) -> void:
@@ -2197,11 +2360,19 @@ func _handle_challenge_lose(message: String) -> void:
     _beep_player.play()
 
   _apply_result_panel_style("#e05252")
-  _result_title.text = "CHALLENGE FAILED"
+  _result_title.text = "SUPER CHALLENGE FAILED" if _is_playlist_mode() else "CHALLENGE FAILED"
   _result_title.add_theme_color_override("font_color", Color("#ff6b6b"))
   _result_medal_row.visible = false
-  var time_ms := int(round(_run_elapsed_sec * 1000.0))
-  _result_message.text = "%s\nTime: %s" % [message, UserStorage.format_time_ms(time_ms)]
+  var time_ms := int(round(_get_active_total_elapsed_sec() * 1000.0))
+  if _is_playlist_mode():
+    _result_message.text = "Stage %d/%d — %s\nTime: %s" % [
+      _playlist_index + 1,
+      _playlist_challenges.size(),
+      message,
+      UserStorage.format_time_ms(time_ms),
+    ]
+  else:
+    _result_message.text = "%s\nTime: %s" % [message, UserStorage.format_time_ms(time_ms)]
 
   _result_leaderboard_heading.visible = false
   _result_leaderboard_box.visible = false
@@ -2300,8 +2471,11 @@ func _on_result_retry_pressed() -> void:
   if not mute_button.button_pressed:
     AppState.play_ui_sfx("confirm")
   _hide_result_overlay()
-  _reload_active_challenge_from_disk()
-  _begin_challenge_countdown()
+  if _is_playlist_mode():
+    _restart_playlist_from_stage_zero()
+  else:
+    _reload_active_challenge_from_disk()
+    _begin_challenge_countdown()
 
 
 func _play_countdown_beep(high: bool) -> void:
@@ -2314,10 +2488,12 @@ func _play_countdown_beep(high: bool) -> void:
 func _update_timer_label() -> void:
   if _timer_label == null or _active_challenge == null:
     return
-  var elapsed_ms := int(round(_run_elapsed_sec * 1000.0))
-  if _live_medal_badge != null:
-    _live_medal_badge.set_medal(_active_challenge.get_discovered_medal_for_time_ms(elapsed_ms, _cached_best_time_ms))
-  if _active_challenge.has_time_limit():
+  var total_elapsed := _get_active_total_elapsed_sec()
+  var elapsed_ms := int(round(total_elapsed * 1000.0))
+  var medal_target: Variant = _get_active_medal_target()
+  if _live_medal_badge != null and medal_target != null:
+    _live_medal_badge.set_medal(medal_target.get_discovered_medal_for_time_ms(elapsed_ms, _cached_best_time_ms))
+  if not _is_playlist_mode() and _active_challenge.has_time_limit():
     var remaining := maxf(0.0, _active_challenge.time_limit_seconds - _run_elapsed_sec)
     _timer_label.text = UserStorage.format_time_ms(int(round(remaining * 1000.0)))
     if remaining <= 3.0:
@@ -2334,6 +2510,7 @@ func _update_timer_label() -> void:
 func _cancel_countdown() -> void:
   _countdown_token += 1
   _in_countdown = false
+  _playlist_transitioning = false
   if _countdown_overlay != null:
     _countdown_overlay.visible = false
 
@@ -2627,6 +2804,7 @@ func _begin_challenge_countdown() -> void:
   _countdown_overlay.visible = true
   _countdown_dim.visible = true
   _countdown_label.modulate = Color.WHITE
+  _countdown_label.add_theme_font_size_override("font_size", 96)
 
   var fast_mode := Input.is_action_pressed("pad_select") or AppState.consume_fast_start()
   var steps := get_countdown_steps(fast_mode)
@@ -2930,7 +3108,9 @@ func _find_default_rom() -> String:
 func _on_reset_pressed() -> void:
   if not host.is_running():
     return
-  if _active_challenge != null:
+  if _is_playlist_mode():
+    _restart_playlist_from_stage_zero()
+  elif _active_challenge != null:
     _reload_active_challenge_from_disk()
     _begin_challenge_countdown()
   else:

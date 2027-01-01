@@ -17,6 +17,7 @@ var version: String = ""
 var author: String = ""
 var description: String = ""
 var icon_texture: Texture2D = null
+var playlists: Array[PlaylistData] = []
 
 
 static func is_git_repository(dir_path: String) -> bool:
@@ -216,6 +217,7 @@ static func load_from_directory(dir_path: String, default_dir: String = "") -> C
       col.version = str(root.get("version", "")).strip_edges()
       col.author = str(root.get("author", "")).strip_edges()
       col.description = str(root.get("description", root.get("details", ""))).strip_edges()
+      col.playlists = _parse_playlists(root, col.path)
 
   # Load optional root icon.png
   var icon_path := clean.path_join(ICON_FILENAME)
@@ -227,6 +229,63 @@ static func load_from_directory(dir_path: String, default_dir: String = "") -> C
         col.icon_texture = ImageTexture.create_from_image(img)
 
   return col
+
+
+static func _parse_playlists(root: Dictionary, collection_path: String) -> Array[PlaylistData]:
+  var out: Array[PlaylistData] = []
+  var raw_list: Variant = root.get("playlist", root.get("playlists", []))
+  if not (raw_list is Array):
+    return out
+
+  var used_ids: Dictionary = {}
+  for idx in range(raw_list.size()):
+    var item: Variant = raw_list[idx]
+    if not (item is Dictionary):
+      continue
+    var entry: Dictionary = item
+    var pname := str(entry.get("name", "")).strip_edges()
+    if pname.is_empty():
+      pname = "Super Challenge %d" % (idx + 1)
+
+    var base_id := str(entry.get("id", "")).strip_edges()
+    if base_id.is_empty():
+      base_id = ChallengeExporter.slugify(pname)
+    if base_id.is_empty():
+      base_id = "playlist-%d" % (idx + 1)
+    var unique_id := base_id
+    var suffix := 2
+    while used_ids.has(unique_id):
+      unique_id = "%s-%d" % [base_id, suffix]
+      suffix += 1
+    used_ids[unique_id] = true
+
+    var pl := PlaylistData.new()
+    pl.id = unique_id
+    pl.name = pname
+    pl.details = str(entry.get("details", entry.get("description", ""))).strip_edges()
+    pl.collection_path = collection_path
+
+    var raw_medals: Variant = entry.get("medals", {})
+    if raw_medals is Dictionary:
+      var medals_dict: Dictionary = raw_medals
+      if medals_dict.has("gold") and medals_dict["gold"] != null:
+        pl.gold_time_seconds = ChallengeLoader.parse_duration_seconds(str(medals_dict["gold"]))
+      if medals_dict.has("silver") and medals_dict["silver"] != null:
+        pl.silver_time_seconds = ChallengeLoader.parse_duration_seconds(str(medals_dict["silver"]))
+      if medals_dict.has("bronze") and medals_dict["bronze"] != null:
+        pl.bronze_time_seconds = ChallengeLoader.parse_duration_seconds(str(medals_dict["bronze"]))
+
+    var raw_challenges: Variant = entry.get("challenges", [])
+    if raw_challenges is Array:
+      for raw_ref in raw_challenges:
+        var ref := str(raw_ref).strip_edges()
+        if not ref.is_empty():
+          pl.challenge_refs.append(ref)
+
+    if not pl.challenge_refs.is_empty():
+      out.append(pl)
+
+  return out
 
 
 func get_metadata_summary() -> String:

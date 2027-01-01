@@ -23,6 +23,9 @@ var storage: UserStorage
 var rom_library: RomLibrary
 var active_challenge: ChallengeData = null
 var active_rom_path: String = ""
+var active_playlist: PlaylistData = null
+var active_playlist_challenges: Array[ChallengeData] = []
+var active_playlist_roms: Array[String] = []
 var create_mode: bool = false
 var library_return_scene: String = "res://scenes/main_menu.tscn"
 var library_initial_tab: int = 0
@@ -254,8 +257,21 @@ func load_challenges() -> Array[ChallengeData]:
 
 func select_challenge_for_play(challenge: ChallengeData, rom_path: String) -> void:
   create_mode = false
+  active_playlist = null
+  active_playlist_challenges = []
+  active_playlist_roms = []
   active_challenge = challenge
   active_rom_path = rom_path
+  fast_start_requested = Input.is_action_pressed("pad_select")
+
+
+func select_playlist_for_play(playlist: PlaylistData, challenges: Array[ChallengeData], rom_paths: Array[String]) -> void:
+  create_mode = false
+  active_playlist = playlist
+  active_playlist_challenges = challenges
+  active_playlist_roms = rom_paths
+  active_challenge = challenges[0] if not challenges.is_empty() else null
+  active_rom_path = rom_paths[0] if not rom_paths.is_empty() else ""
   fast_start_requested = Input.is_action_pressed("pad_select")
 
 
@@ -268,6 +284,9 @@ func consume_fast_start() -> bool:
 func enter_create_mode(rom_path: String = "") -> void:
   active_challenge = null
   active_rom_path = rom_path
+  active_playlist = null
+  active_playlist_challenges = []
+  active_playlist_roms = []
   fast_start_requested = false
   create_mode = true
 
@@ -275,5 +294,8 @@ func enter_create_mode(rom_path: String = "") -> void:
 func clear_active_challenge() -> void:
   active_challenge = null
   active_rom_path = ""
+  active_playlist = null
+  active_playlist_challenges = []
+  active_playlist_roms = []
   fast_start_requested = false
   create_mode = false
