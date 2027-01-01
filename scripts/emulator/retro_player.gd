@@ -306,9 +306,12 @@ func _ready() -> void:
   elif AppState.create_mode:
     _set_creator_tools_visible(true)
     _attach_creator_panel()
-    title_label.text = "Create — Load a ROM to build a challenge"
-    status_label.text = "Choose a ROM, play to your start point, then capture state, art, and rules."
-    call_deferred("_on_open_rom_pressed")
+    if not AppState.active_rom_path.is_empty():
+      _load_selected_rom(AppState.active_rom_path)
+    else:
+      title_label.text = "Create — Load a ROM to build a challenge"
+      status_label.text = "Choose a ROM, play to your start point, then capture state, art, and rules."
+      call_deferred("_on_open_rom_pressed")
   elif not AppState.active_rom_path.is_empty():
     _set_creator_tools_visible(true)
     var rom_path := AppState.active_rom_path
@@ -3131,6 +3134,10 @@ func _on_back_pressed() -> void:
   if _active_challenge != null:
     AppState.clear_active_challenge()
     get_tree().change_scene_to_file("res://scenes/challenge_browser.tscn")
+  elif AppState.create_mode:
+    AppState.clear_active_challenge()
+    AppState.library_initial_tab = 0
+    get_tree().change_scene_to_file("res://scenes/library_manager.tscn")
   else:
     AppState.clear_active_challenge()
     get_tree().change_scene_to_file("res://scenes/main_menu.tscn")

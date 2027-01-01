@@ -90,19 +90,10 @@ func _ready() -> void:
       "action": _on_play_pressed,
     },
     {
-      "name": "CreateButton",
-      "title": "Create",
-      "subtitle": "Challenge Studio",
-      "desc": "Load a ROM, capture starting states & art, inspect live RAM, and export .challenge packages.",
-      "icon": "create",
-      "accent": Color("#ffbe55"),
-      "action": _on_create_pressed,
-    },
-    {
       "name": "LibraryButton",
       "title": "Library",
-      "subtitle": "ROMs & Cores",
-      "desc": "Manage your ROM folders and download official Libretro emulator cores.",
+      "subtitle": "ROMs, Cores & Create",
+      "desc": "Browse your ROMs to create new speedrun challenges, manage folders, and download Libretro cores.",
       "icon": "library",
       "accent": Color("#7c8cff"),
       "action": _on_library_pressed,
@@ -497,12 +488,6 @@ func _on_play_pressed() -> void:
   AppState.last_browser_game_key = ""
   AppState.last_browser_challenge_id = ""
   get_tree().change_scene_to_file("res://scenes/challenge_browser.tscn")
-
-
-func _on_create_pressed() -> void:
-  AppState.play_ui_sfx("confirm")
-  AppState.enter_create_mode()
-  get_tree().change_scene_to_file("res://scenes/emulator_player.tscn")
 
 
 func _on_library_pressed() -> void:

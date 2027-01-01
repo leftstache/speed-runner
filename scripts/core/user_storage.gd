@@ -24,6 +24,7 @@ func _load_settings() -> void:
     "rom_directories": [],
     "challenge_directory": default_dir,
     "collection_directories": [],
+    "rom_tag_filters": {},
   }
   if not FileAccess.file_exists(settings_path):
     return
@@ -34,6 +35,14 @@ func _load_settings() -> void:
       _settings["rom_directories"] = parsed["rom_directories"]
     if parsed.has("collection_directories") and parsed["collection_directories"] is Array:
       _settings["collection_directories"] = parsed["collection_directories"]
+    if parsed.has("rom_tag_filters") and parsed["rom_tag_filters"] is Dictionary:
+      var clean_filters: Dictionary = {}
+      var raw_filters: Dictionary = parsed["rom_tag_filters"]
+      for k in raw_filters.keys():
+        var v := int(raw_filters[k])
+        if v == 1 or v == -1:
+          clean_filters[str(k)] = v
+      _settings["rom_tag_filters"] = clean_filters
     if parsed.has("challenge_directory") and not str(parsed["challenge_directory"]).strip_edges().is_empty():
       var loaded_dir := _normalize_dir_path(str(parsed["challenge_directory"]))
       if loaded_dir == legacy_default_dir:
@@ -88,6 +97,27 @@ func remove_rom_directory(dir_path: String) -> bool:
   _settings["rom_directories"] = Array(dirs)
   save_settings()
   return true
+
+
+func get_rom_tag_filters() -> Dictionary:
+  var out: Dictionary = {}
+  var raw: Variant = _settings.get("rom_tag_filters", {})
+  if raw is Dictionary:
+    for k in raw.keys():
+      var v := int(raw[k])
+      if v == 1 or v == -1:
+        out[str(k)] = v
+  return out
+
+
+func set_rom_tag_filters(filters: Dictionary) -> void:
+  var clean: Dictionary = {}
+  for k in filters.keys():
+    var v := int(filters[k])
+    if v == 1 or v == -1:
+      clean[str(k)] = v
+  _settings["rom_tag_filters"] = clean
+  save_settings()
 
 
 static func _normalize_dir_path(dir_path: String) -> String:

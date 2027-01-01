@@ -265,9 +265,9 @@ func consume_fast_start() -> bool:
   return flag
 
 
-func enter_create_mode() -> void:
+func enter_create_mode(rom_path: String = "") -> void:
   active_challenge = null
-  active_rom_path = ""
+  active_rom_path = rom_path
   fast_start_requested = false
   create_mode = true
 

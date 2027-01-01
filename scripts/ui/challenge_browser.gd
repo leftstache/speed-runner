@@ -2010,7 +2010,7 @@ func _on_open_challenge_dir() -> void:
 func _on_open_library() -> void:
   AppState.play_ui_sfx("confirm")
   AppState.library_return_scene = "res://scenes/challenge_browser.tscn"
-  AppState.library_initial_tab = 1
+  AppState.library_initial_tab = 2
   get_tree().change_scene_to_file("res://scenes/library_manager.tscn")
 
 

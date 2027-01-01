@@ -40,6 +40,8 @@ var _browse_total_letter_counts: Dictionary = {}
 var _browse_raw_buckets: Dictionary = {}
 # "dir\tletter" -> sorted Array[Dictionary]
 var _browse_materialized_buckets: Dictionary = {}
+# dir_name (or "" for all) -> { "parens": Dictionary, "brackets": Dictionary }
+var _browse_tag_counts_cache: Dictionary = {}
 
 
 func load_cache() -> void:
@@ -64,6 +66,7 @@ func _invalidate_browse_index() -> void:
   _browse_total_letter_counts.clear()
   _browse_raw_buckets.clear()
   _browse_materialized_buckets.clear()
+  _browse_tag_counts_cache.clear()
 
 
 static func get_initial_bucket(filename: String) -> String:
@@ -93,6 +96,7 @@ func _ensure_browse_index() -> void:
   _browse_total_letter_counts.clear()
   _browse_raw_buckets.clear()
   _browse_materialized_buckets.clear()
+  _browse_tag_counts_cache.clear()
 
   for path_key in _path_cache.keys():
     var file_path := str(path_key)
@@ -171,6 +175,151 @@ func get_browse_summary() -> Dictionary:
     "total_letter_counts": _browse_total_letter_counts,
     "total_roms": _rom_count,
   }
+
+
+static func _is_ascii_digit(ch: String) -> bool:
+  if ch.is_empty():
+    return false
+  var c := ch.unicode_at(0)
+  return c >= 48 and c <= 57
+
+
+static func _is_ascii_alpha(ch: String) -> bool:
+  if ch.is_empty():
+    return false
+  var c := ch.unicode_at(0)
+  return (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+
+
+static func _is_ascii_lower(ch: String) -> bool:
+  if ch.is_empty():
+    return false
+  var c := ch.unicode_at(0)
+  return c >= 97 and c <= 122
+
+
+static func _is_ascii_upper(ch: String) -> bool:
+  if ch.is_empty():
+    return false
+  var c := ch.unicode_at(0)
+  return c >= 65 and c <= 90
+
+
+static func _normalize_paren_part(part: String) -> String:
+  var s := part.strip_edges()
+  if s.is_empty() or s.length() > 16 or s.is_valid_int():
+    return ""
+  var sp := s.find(" ")
+  if sp > 0:
+    var head := s.substr(0, sp).strip_edges()
+    var tail := s.substr(sp + 1).strip_edges()
+    if head.length() >= 2 and not tail.is_empty():
+      if tail.length() == 1 or _is_ascii_digit(tail[0]):
+        s = head
+  # Collapse alphanumeric version/revision suffixes like PRG0 -> PRG, Rev1 -> Rev, V1.1 -> V#
+  var alpha_len := 0
+  while alpha_len < s.length() and _is_ascii_alpha(s[alpha_len]):
+    alpha_len += 1
+  if alpha_len >= 1 and alpha_len <= 4 and alpha_len < s.length() and _is_ascii_digit(s[alpha_len]):
+    var rest_ok := true
+    for k in range(alpha_len, s.length()):
+      var rc := s[k]
+      if not (_is_ascii_digit(rc) or rc == "." or rc == "+" or rc == "-"):
+        rest_ok = false
+        break
+    if rest_ok:
+      var prefix := s.substr(0, alpha_len)
+      s = (prefix + "#") if alpha_len == 1 else prefix
+  return "(" + s + ")"
+
+
+static func _normalize_bracket_token(tok: String) -> String:
+  var s := tok.strip_edges()
+  if s.is_empty() or s.length() > 24:
+    return ""
+  if s == "!":
+    return "[!]"
+  var first := s[0]
+  if _is_ascii_alpha(first):
+    if s.length() == 1:
+      return "[" + first + "]"
+    var second := s[1]
+    if _is_ascii_digit(second) or second == "+" or second == "-":
+      return "[" + first + "]"
+    if _is_ascii_lower(first) and _is_ascii_upper(second):
+      return "[" + first + "]"
+  if s.length() <= 10:
+    return "[" + s + "]"
+  return ""
+
+
+static func extract_filename_tags(filename: String) -> Dictionary:
+  var tags: Dictionary = {}
+  var n := filename.length()
+  var i := 0
+  while i < n:
+    var ch := filename[i]
+    if ch == "(":
+      var close_idx := filename.find(")", i + 1)
+      if close_idx > i + 1:
+        var raw_tok := filename.substr(i + 1, close_idx - i - 1).strip_edges()
+        if not raw_tok.is_empty() and raw_tok.length() <= 28:
+          for raw_part in raw_tok.split(",", false):
+            var norm := _normalize_paren_part(raw_part)
+            if not norm.is_empty():
+              tags[norm] = true
+        i = close_idx + 1
+        continue
+    elif ch == "[":
+      var close_idx := filename.find("]", i + 1)
+      if close_idx > i + 1:
+        var raw_tok := filename.substr(i + 1, close_idx - i - 1).strip_edges()
+        var norm := _normalize_bracket_token(raw_tok)
+        if not norm.is_empty():
+          tags[norm] = true
+        i = close_idx + 1
+        continue
+    i += 1
+  return tags
+
+
+func get_tag_counts(dir_name: String = "") -> Dictionary:
+  _ensure_browse_index()
+  if _browse_tag_counts_cache.has(dir_name):
+    return _browse_tag_counts_cache[dir_name]
+
+  var paren_counts: Dictionary = {}
+  var bracket_counts: Dictionary = {}
+
+  if dir_name.is_empty():
+    for d in _browse_dir_names:
+      var sub := get_tag_counts(d)
+      var sp: Dictionary = sub["parens"]
+      for k in sp.keys():
+        paren_counts[k] = int(paren_counts.get(k, 0)) + int(sp[k])
+      var sb: Dictionary = sub["brackets"]
+      for k in sb.keys():
+        bracket_counts[k] = int(bracket_counts.get(k, 0)) + int(sb[k])
+  elif _browse_raw_buckets.has(dir_name):
+    var per_dir: Dictionary = _browse_raw_buckets[dir_name]
+    for letter_key in per_dir.keys():
+      var bucket: Array = per_dir[letter_key]
+      for raw in bucket:
+        var fname := str(raw[2])
+        var tags := extract_filename_tags(fname)
+        for tag in tags.keys():
+          var t := str(tag)
+          if t.begins_with("("):
+            paren_counts[t] = int(paren_counts.get(t, 0)) + 1
+          elif t.begins_with("["):
+            bracket_counts[t] = int(bracket_counts.get(t, 0)) + 1
+
+  var res := {
+    "parens": paren_counts,
+    "brackets": bracket_counts,
+  }
+  _browse_tag_counts_cache[dir_name] = res
+  return res
 
 
 func get_roms_in_bucket(dir_name: String, letter: String) -> Array[Dictionary]:

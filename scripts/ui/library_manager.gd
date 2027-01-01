@@ -1,8 +1,39 @@
 extends Control
 
 
+class TriStateTagButton extends Button:
+  # 0 = ignored, 1 = include, -1 = exclude (crossed out)
+  var filter_state: int = 0 :
+    set(value):
+      if filter_state == value:
+        return
+      filter_state = value
+      queue_redraw()
+
+  func _draw() -> void:
+    if filter_state != -1:
+      return
+    var font := get_theme_font("font")
+    if font == null:
+      return
+    var fsize := get_theme_font_size("font_size")
+    var tsize := font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
+    var y := size.y * 0.5 + 0.5
+    var half_w := minf(tsize.x * 0.5 + 3.0, size.x * 0.5 - 4.0)
+    var cx := size.x * 0.5
+    draw_line(
+      Vector2(cx - half_w, y),
+      Vector2(cx + half_w, y),
+      Color("#ff7b8d"),
+      2.0,
+      true
+    )
+
+
 const ROMS_PER_PAGE := 25
 const SEARCH_DEBOUNCE_SEC := 0.12
+const MAX_DYNAMIC_PAREN_TAGS := 24
+const MAX_DYNAMIC_BRACKET_TAGS := 20
 const LETTER_BUCKETS := [
   "#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
   "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
@@ -16,6 +47,11 @@ var _status_label: Label
 var _rom_dirs_box: VBoxContainer
 var _dir_filter_box: HFlowContainer
 var _letter_filter_box: HFlowContainer
+var _paren_tag_row: HBoxContainer
+var _paren_filter_box: HFlowContainer
+var _bracket_tag_row: HBoxContainer
+var _bracket_filter_box: HFlowContainer
+var _clear_tags_btn: Button
 var _rom_search_edit: LineEdit
 var _search_debounce_timer: Timer
 var _rom_count_label: Label
@@ -31,6 +67,9 @@ var _rom_dir_dialog: FileDialog
 var _total_rom_count: int = 0
 var _selected_dir_filter: String = ""
 var _selected_letter_filter: String = ""
+var _tag_filter_states: Dictionary = {}
+var _tag_filter_buttons: Dictionary = {}
+var _tag_filter_counts: Dictionary = {}
 var _rom_page: int = 0
 var _rom_total_pages: int = 1
 var _available_dir_names: Array[String] = []
@@ -50,6 +89,8 @@ var _chip_hover_style: StyleBoxFlat
 var _chip_disabled_style: StyleBoxFlat
 var _chip_sel_normal_style: StyleBoxFlat
 var _chip_sel_hover_style: StyleBoxFlat
+var _chip_excl_normal_style: StyleBoxFlat
+var _chip_excl_hover_style: StyleBoxFlat
 var _rom_card_style: StyleBoxFlat
 var _badge_styles: Dictionary = {}
 
@@ -72,6 +113,7 @@ func _ready() -> void:
   add_child(_downloader)
 
   _init_shared_styles()
+  _load_persisted_tag_filters()
   _build_ui()
   AppState.fade_in_menu_bgm()
   AppState.rom_scan_started.connect(_on_rom_scan_started)
@@ -155,6 +197,7 @@ func _build_ui() -> void:
   root_vbox.add_child(_tabs)
 
   _build_roms_tab()
+  _build_rom_config_tab()
   _build_cores_tab()
 
   var footer_hint := ButtonIcon.build_prompt_row(
@@ -190,36 +233,6 @@ func _build_roms_tab() -> void:
   vbox.add_theme_constant_override("separation", 10)
   tab_margin.add_child(vbox)
 
-  # Folders section
-  var folders_header := HBoxContainer.new()
-  folders_header.add_theme_constant_override("separation", 10)
-  vbox.add_child(folders_header)
-
-  var folders_title := Label.new()
-  folders_title.text = "ROM Directories"
-  folders_title.add_theme_font_size_override("font_size", 16)
-  folders_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-  folders_header.add_child(folders_title)
-
-  var add_dir_btn := Button.new()
-  add_dir_btn.name = "AddRomFolderButton"
-  add_dir_btn.text = "+ Add Folder..."
-  add_dir_btn.pressed.connect(_on_add_rom_folder_pressed)
-  folders_header.add_child(add_dir_btn)
-
-  var rescan_btn := Button.new()
-  rescan_btn.name = "RescanRomsButton"
-  rescan_btn.text = "Rescan ROMs"
-  rescan_btn.pressed.connect(_on_rescan_roms_pressed)
-  folders_header.add_child(rescan_btn)
-
-  var dirs_panel := _make_card_panel("#181a24", "#2e3347")
-  vbox.add_child(dirs_panel)
-
-  _rom_dirs_box = VBoxContainer.new()
-  _rom_dirs_box.add_theme_constant_override("separation", 4)
-  dirs_panel.add_child(_rom_dirs_box)
-
   # Directory + First-Letter button filters (both must be chosen before listing ROMs)
   var quick_filters_panel := _make_card_panel("#161924", "#2a3044")
   vbox.add_child(quick_filters_panel)
@@ -234,7 +247,7 @@ func _build_roms_tab() -> void:
 
   var dir_lbl := Label.new()
   dir_lbl.text = "Folder:"
-  dir_lbl.custom_minimum_size = Vector2(54, 0)
+  dir_lbl.custom_minimum_size = Vector2(70, 0)
   dir_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
   dir_lbl.add_theme_font_size_override("font_size", 12)
   dir_lbl.modulate = Color(0.72, 0.78, 0.90)
@@ -253,7 +266,7 @@ func _build_roms_tab() -> void:
 
   var letter_lbl := Label.new()
   letter_lbl.text = "Letter:"
-  letter_lbl.custom_minimum_size = Vector2(54, 0)
+  letter_lbl.custom_minimum_size = Vector2(70, 0)
   letter_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
   letter_lbl.add_theme_font_size_override("font_size", 12)
   letter_lbl.modulate = Color(0.72, 0.78, 0.90)
@@ -278,6 +291,56 @@ func _build_roms_tab() -> void:
     lbtn.pressed.connect(func() -> void: _on_letter_filter_clicked(captured_letter))
     _letter_filter_box.add_child(lbtn)
     _letter_buttons[letter] = lbtn
+
+  # Dynamic (...) tag tri-state filters scanned from library
+  _paren_tag_row = HBoxContainer.new()
+  _paren_tag_row.add_theme_constant_override("separation", 8)
+  quick_filters_vbox.add_child(_paren_tag_row)
+
+  var paren_lbl := Label.new()
+  paren_lbl.text = "(Round):"
+  paren_lbl.custom_minimum_size = Vector2(70, 0)
+  paren_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+  paren_lbl.add_theme_font_size_override("font_size", 12)
+  paren_lbl.modulate = Color(0.72, 0.78, 0.90)
+  _paren_tag_row.add_child(paren_lbl)
+
+  _paren_filter_box = HFlowContainer.new()
+  _paren_filter_box.name = "ParenFilterBox"
+  _paren_filter_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  _paren_filter_box.add_theme_constant_override("h_separation", 4)
+  _paren_filter_box.add_theme_constant_override("v_separation", 4)
+  _paren_tag_row.add_child(_paren_filter_box)
+
+  _clear_tags_btn = Button.new()
+  _clear_tags_btn.name = "ClearTagFiltersBtn"
+  _clear_tags_btn.text = "Clear Tags"
+  _clear_tags_btn.custom_minimum_size = Vector2(0, 26)
+  _clear_tags_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+  _clear_tags_btn.add_theme_font_size_override("font_size", 11)
+  _clear_tags_btn.tooltip_text = "Reset all (Round) and [Square] include/exclude tag filters"
+  _clear_tags_btn.pressed.connect(_on_clear_tag_filters_pressed)
+  _paren_tag_row.add_child(_clear_tags_btn)
+
+  # Dynamic [...] tag tri-state filters scanned from library
+  _bracket_tag_row = HBoxContainer.new()
+  _bracket_tag_row.add_theme_constant_override("separation", 8)
+  quick_filters_vbox.add_child(_bracket_tag_row)
+
+  var bracket_lbl := Label.new()
+  bracket_lbl.text = "[Square]:"
+  bracket_lbl.custom_minimum_size = Vector2(70, 0)
+  bracket_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+  bracket_lbl.add_theme_font_size_override("font_size", 12)
+  bracket_lbl.modulate = Color(0.72, 0.78, 0.90)
+  _bracket_tag_row.add_child(bracket_lbl)
+
+  _bracket_filter_box = HFlowContainer.new()
+  _bracket_filter_box.name = "BracketFilterBox"
+  _bracket_filter_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  _bracket_filter_box.add_theme_constant_override("h_separation", 4)
+  _bracket_filter_box.add_theme_constant_override("v_separation", 4)
+  _bracket_tag_row.add_child(_bracket_filter_box)
 
   # Debounce timer for keyword search so rapid typing doesn't rebuild cards every keystroke
   _search_debounce_timer = Timer.new()
@@ -375,6 +438,63 @@ func _build_roms_tab() -> void:
   _rom_page_last_btn.text = "Last »"
   _rom_page_last_btn.pressed.connect(func() -> void: _set_rom_page(_rom_total_pages - 1))
   _rom_pager_row.add_child(_rom_page_last_btn)
+
+
+func _build_rom_config_tab() -> void:
+  var tab_margin := MarginContainer.new()
+  tab_margin.name = "ROM Config"
+  tab_margin.add_theme_constant_override("margin_left", 14)
+  tab_margin.add_theme_constant_override("margin_right", 14)
+  tab_margin.add_theme_constant_override("margin_top", 12)
+  tab_margin.add_theme_constant_override("margin_bottom", 12)
+  _tabs.add_child(tab_margin)
+
+  var vbox := VBoxContainer.new()
+  vbox.add_theme_constant_override("separation", 10)
+  tab_margin.add_child(vbox)
+
+  var folders_header := HBoxContainer.new()
+  folders_header.add_theme_constant_override("separation", 10)
+  vbox.add_child(folders_header)
+
+  var folders_title := Label.new()
+  folders_title.text = "ROM Directories"
+  folders_title.add_theme_font_size_override("font_size", 16)
+  folders_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  folders_header.add_child(folders_title)
+
+  var add_dir_btn := Button.new()
+  add_dir_btn.name = "AddRomFolderButton"
+  add_dir_btn.text = "+ Add Folder..."
+  add_dir_btn.pressed.connect(_on_add_rom_folder_pressed)
+  folders_header.add_child(add_dir_btn)
+
+  var rescan_btn := Button.new()
+  rescan_btn.name = "RescanRomsButton"
+  rescan_btn.text = "Rescan ROMs"
+  rescan_btn.pressed.connect(_on_rescan_roms_pressed)
+  folders_header.add_child(rescan_btn)
+
+  var hint := Label.new()
+  hint.text = "Manage folders scanned for loose ROMs as well as .zip and .7z archives. SHA-256 hashes are cached locally."
+  hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+  hint.add_theme_font_size_override("font_size", 12)
+  hint.modulate = Color(0.70, 0.76, 0.86)
+  vbox.add_child(hint)
+
+  var dirs_panel := _make_card_panel("#181a24", "#2e3347")
+  dirs_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+  vbox.add_child(dirs_panel)
+
+  var dirs_scroll := ScrollContainer.new()
+  dirs_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  dirs_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+  dirs_panel.add_child(dirs_scroll)
+
+  _rom_dirs_box = VBoxContainer.new()
+  _rom_dirs_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  _rom_dirs_box.add_theme_constant_override("separation", 6)
+  dirs_scroll.add_child(_rom_dirs_box)
 
 
 func _build_cores_tab() -> void:
@@ -493,8 +613,10 @@ func _refresh_roms_tab() -> void:
     _selected_dir_filter = ""
 
   _tabs.set_tab_title(0, "ROMs (%d)" % _total_rom_count)
+  _tabs.set_tab_title(1, "ROM Config (%d)" % dirs.size())
   _rebuild_dir_filter_buttons()
   _update_letter_filter_buttons()
+  _rebuild_dynamic_tag_filters()
   _refilter_and_render_roms()
 
 
@@ -524,6 +646,14 @@ func _init_shared_styles() -> void:
 
   _chip_sel_hover_style = _chip_sel_normal_style.duplicate()
   _chip_sel_hover_style.bg_color = Color("#295c85")
+
+  _chip_excl_normal_style = _chip_normal_style.duplicate()
+  _chip_excl_normal_style.bg_color = Color("#4a1c24")
+  _chip_excl_normal_style.border_color = Color("#e05a6d")
+  _chip_excl_normal_style.set_border_width_all(2)
+
+  _chip_excl_hover_style = _chip_excl_normal_style.duplicate()
+  _chip_excl_hover_style.bg_color = Color("#612530")
 
   _rom_card_style = StyleBoxFlat.new()
   _rom_card_style.bg_color = Color("#1b1f2e")
@@ -557,6 +687,218 @@ func _apply_filter_chip_style(btn: Button, selected: bool) -> void:
     btn.add_theme_color_override("font_color", Color("#cbd5e8"))
   btn.add_theme_stylebox_override("disabled", _chip_disabled_style)
   btn.add_theme_color_override("font_disabled_color", Color(0.42, 0.46, 0.56, 0.6))
+
+
+func _load_persisted_tag_filters() -> void:
+  _tag_filter_states.clear()
+  var saved := AppState.storage.get_rom_tag_filters()
+  for k in saved.keys():
+    var tag := str(k)
+    if (tag.begins_with("(") and tag.ends_with(")")) or (tag.begins_with("[") and tag.ends_with("]")):
+      var v := int(saved[k])
+      if v == 1 or v == -1:
+        _tag_filter_states[tag] = v
+
+
+static func _tag_inner_name(tag: String) -> String:
+  if tag.length() >= 2 and ((tag.begins_with("(") and tag.ends_with(")")) or (tag.begins_with("[") and tag.ends_with("]"))):
+    return tag.substr(1, tag.length() - 2)
+  return tag
+
+
+static func _tag_sort_bucket(inner: String) -> int:
+  if inner.is_empty():
+    return 0
+  var c := inner.unicode_at(0)
+  var is_letter := (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+  var is_digit := (c >= 48 and c <= 57)
+  if not is_letter and not is_digit:
+    return 0
+  if is_digit:
+    return 1
+  return 2
+
+
+static func _compare_tag_names(a: String, b: String) -> bool:
+  var ia := _tag_inner_name(a)
+  var ib := _tag_inner_name(b)
+  var ba := _tag_sort_bucket(ia)
+  var bb := _tag_sort_bucket(ib)
+  if ba != bb:
+    return ba < bb
+  var cmp := ia.naturalnocasecmp_to(ib)
+  if cmp != 0:
+    return cmp < 0
+  return ia < ib
+
+
+func _collect_sorted_tags(counts: Dictionary, prefix: String, max_count: int) -> Array[String]:
+  var items: Array[Dictionary] = []
+  for k in counts.keys():
+    var tag := str(k)
+    items.append({ "tag": tag, "count": int(counts[k]) })
+  items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+    var ca := int(a["count"])
+    var cb := int(b["count"])
+    if ca != cb:
+      return ca > cb
+    return _compare_tag_names(str(a["tag"]), str(b["tag"]))
+  )
+
+  var selected: Array[String] = []
+  var cap := mini(max_count, items.size())
+  for i in range(cap):
+    selected.append(str(items[i]["tag"]))
+
+  # Always keep any persisted active filter of this group visible even if rare or absent in this folder
+  for k in _tag_filter_states.keys():
+    var tag := str(k)
+    if tag.begins_with(prefix) and not selected.has(tag):
+      selected.append(tag)
+
+  selected.sort_custom(_compare_tag_names)
+  return selected
+
+
+func _rebuild_dynamic_tag_filters() -> void:
+  if _paren_filter_box == null or _bracket_filter_box == null:
+    return
+  for child in _paren_filter_box.get_children():
+    _paren_filter_box.remove_child(child)
+    child.queue_free()
+  for child in _bracket_filter_box.get_children():
+    _bracket_filter_box.remove_child(child)
+    child.queue_free()
+  _tag_filter_buttons.clear()
+  _tag_filter_counts.clear()
+
+  var tag_counts := AppState.rom_library.get_tag_counts(_selected_dir_filter)
+  var paren_counts: Dictionary = tag_counts["parens"]
+  var bracket_counts: Dictionary = tag_counts["brackets"]
+
+  var paren_tags := _collect_sorted_tags(paren_counts, "(", MAX_DYNAMIC_PAREN_TAGS)
+  var bracket_tags := _collect_sorted_tags(bracket_counts, "[", MAX_DYNAMIC_BRACKET_TAGS)
+
+  if paren_tags.is_empty():
+    var none_p := Label.new()
+    none_p.text = "(None found)"
+    none_p.add_theme_font_size_override("font_size", 12)
+    none_p.modulate = Color(0.54, 0.60, 0.70)
+    _paren_filter_box.add_child(none_p)
+  else:
+    for tag in paren_tags:
+      var cnt := int(paren_counts.get(tag, 0))
+      _tag_filter_counts[tag] = cnt
+      _add_tag_filter_button(_paren_filter_box, tag)
+
+  if bracket_tags.is_empty():
+    var none_b := Label.new()
+    none_b.text = "(None found)"
+    none_b.add_theme_font_size_override("font_size", 12)
+    none_b.modulate = Color(0.54, 0.60, 0.70)
+    _bracket_filter_box.add_child(none_b)
+  else:
+    for tag in bracket_tags:
+      var cnt := int(bracket_counts.get(tag, 0))
+      _tag_filter_counts[tag] = cnt
+      _add_tag_filter_button(_bracket_filter_box, tag)
+
+  _sync_all_tag_filter_buttons()
+
+
+func _add_tag_filter_button(parent: Control, tag: String) -> void:
+  var btn := TriStateTagButton.new()
+  btn.name = "TagFilterBtn_" + tag.replace("(", "P_").replace(")", "").replace("[", "B_").replace("]", "").replace("!", "BANG").replace(" ", "_")
+  btn.text = tag
+  btn.custom_minimum_size = Vector2(30, 26)
+  btn.add_theme_font_size_override("font_size", 12)
+  var captured_tag := tag
+  btn.pressed.connect(func() -> void: _on_tag_filter_clicked(captured_tag))
+  parent.add_child(btn)
+  _tag_filter_buttons[tag] = btn
+
+
+func _apply_tag_chip_style(btn: TriStateTagButton, state: int, tag: String, count: int) -> void:
+  btn.filter_state = state
+  var count_str := "%d ROM(s)" % count
+  if state == 1:
+    btn.add_theme_stylebox_override("normal", _chip_sel_normal_style)
+    btn.add_theme_stylebox_override("hover", _chip_sel_hover_style)
+    btn.add_theme_stylebox_override("focus", _chip_sel_hover_style)
+    btn.add_theme_stylebox_override("pressed", _chip_sel_hover_style)
+    btn.add_theme_color_override("font_color", Color("#ffffff"))
+    btn.tooltip_text = "%s (%s) — Included (click again to exclude)" % [tag, count_str]
+  elif state == -1:
+    btn.add_theme_stylebox_override("normal", _chip_excl_normal_style)
+    btn.add_theme_stylebox_override("hover", _chip_excl_hover_style)
+    btn.add_theme_stylebox_override("focus", _chip_excl_hover_style)
+    btn.add_theme_stylebox_override("pressed", _chip_excl_hover_style)
+    btn.add_theme_color_override("font_color", Color("#ff9aa8"))
+    btn.tooltip_text = "%s (%s) — Excluded (click again to ignore)" % [tag, count_str]
+  else:
+    btn.add_theme_stylebox_override("normal", _chip_normal_style)
+    btn.add_theme_stylebox_override("hover", _chip_hover_style)
+    btn.add_theme_stylebox_override("focus", _chip_hover_style)
+    btn.add_theme_stylebox_override("pressed", _chip_hover_style)
+    btn.add_theme_color_override("font_color", Color("#cbd5e8"))
+    btn.tooltip_text = "%s (%s) — Click once to include, twice to exclude" % [tag, count_str]
+
+
+func _sync_all_tag_filter_buttons() -> void:
+  var any_active := not _tag_filter_states.is_empty()
+  for tag in _tag_filter_buttons.keys():
+    var btn: TriStateTagButton = _tag_filter_buttons[tag]
+    if not is_instance_valid(btn):
+      continue
+    var state := int(_tag_filter_states.get(tag, 0))
+    if state != 1 and state != -1:
+      state = 0
+    _apply_tag_chip_style(btn, state, str(tag), int(_tag_filter_counts.get(tag, 0)))
+  if _clear_tags_btn != null:
+    _clear_tags_btn.disabled = not any_active
+    _clear_tags_btn.modulate = Color.WHITE if any_active else Color(0.65, 0.70, 0.80, 0.55)
+
+
+func _on_tag_filter_clicked(tag: String) -> void:
+  AppState.play_ui_sfx("move")
+  var cur := int(_tag_filter_states.get(tag, 0))
+  var next_state := 1 if cur == 0 else (-1 if cur == 1 else 0)
+  if next_state == 0:
+    _tag_filter_states.erase(tag)
+  else:
+    _tag_filter_states[tag] = next_state
+  AppState.storage.set_rom_tag_filters(_tag_filter_states)
+  _rom_page = 0
+  _sync_all_tag_filter_buttons()
+  _refilter_and_render_roms()
+
+
+func _on_clear_tag_filters_pressed() -> void:
+  if _tag_filter_states.is_empty():
+    return
+  AppState.play_ui_sfx("move")
+  _tag_filter_states.clear()
+  AppState.storage.set_rom_tag_filters(_tag_filter_states)
+  _rom_page = 0
+  _rebuild_dynamic_tag_filters()
+  _refilter_and_render_roms()
+
+
+static func _rom_matches_tag_filters(rom: Dictionary, include_tags: Array[String], exclude_tags: Array[String]) -> bool:
+  var tag_set: Dictionary
+  if rom.has("_tag_set"):
+    tag_set = rom["_tag_set"]
+  else:
+    tag_set = RomLibrary.extract_filename_tags(str(rom.get("filename", "")))
+    rom["_tag_set"] = tag_set
+
+  for ex_tag in exclude_tags:
+    if tag_set.has(ex_tag):
+      return false
+  for inc_tag in include_tags:
+    if not tag_set.has(inc_tag):
+      return false
+  return true
 
 
 func _rebuild_dir_filter_buttons() -> void:
@@ -618,6 +960,7 @@ func _on_dir_filter_clicked(dir_name: String) -> void:
   _rom_page = 0
   _update_dir_filter_styles()
   _update_letter_filter_buttons()
+  _rebuild_dynamic_tag_filters()
   _refilter_and_render_roms()
 
 
@@ -733,12 +1076,13 @@ func _init_rom_card_pool() -> void:
     )
     row.add_child(copy_btn)
 
-    var play_btn := Button.new()
-    play_btn.pressed.connect(func() -> void:
-      _launch_rom_direct(str(slot_data["core_id"]), str(slot_data["full_path"]))
+    var create_btn := Button.new()
+    create_btn.name = "CreateChallengeBtn"
+    create_btn.pressed.connect(func() -> void:
+      _launch_create_challenge(str(slot_data["core_id"]), str(slot_data["full_path"]))
     )
-    row.add_child(play_btn)
-    slot_data["play_btn"] = play_btn
+    row.add_child(create_btn)
+    slot_data["create_btn"] = create_btn
 
     _rom_card_pool.append(slot_data)
 
@@ -751,16 +1095,32 @@ func _refilter_and_render_roms() -> void:
 
   var bucket := AppState.rom_library.get_roms_in_bucket(_selected_dir_filter, _selected_letter_filter)
   var query := _rom_search_edit.text.strip_edges().to_lower()
-  if query.is_empty():
+
+  var include_tags: Array[String] = []
+  var exclude_tags: Array[String] = []
+  for tag in _tag_filter_states.keys():
+    var st := int(_tag_filter_states[tag])
+    if st == -1:
+      exclude_tags.append(str(tag))
+    elif st == 1:
+      include_tags.append(str(tag))
+
+  var has_tag_filters := not include_tags.is_empty() or not exclude_tags.is_empty()
+
+  if query.is_empty() and not has_tag_filters:
     _current_matching_roms = bucket
   else:
     var filtered: Array[Dictionary] = []
     for rom in bucket:
-      if str(rom["filename_lower"]).contains(query) \
-          or str(rom["system_lower"]).contains(query) \
-          or str(rom["sha256"]).contains(query) \
-          or str(rom["archive_name_lower"]).contains(query):
-        filtered.append(rom)
+      if not query.is_empty():
+        if not (str(rom["filename_lower"]).contains(query) \
+            or str(rom["system_lower"]).contains(query) \
+            or str(rom["sha256"]).contains(query) \
+            or str(rom["archive_name_lower"]).contains(query)):
+          continue
+      if has_tag_filters and not _rom_matches_tag_filters(rom, include_tags, exclude_tags):
+        continue
+      filtered.append(rom)
     _current_matching_roms = filtered
 
   _render_current_page()
@@ -774,7 +1134,10 @@ func _hide_all_pooled_cards() -> void:
 func _render_current_page() -> void:
   if _total_rom_count == 0:
     _hide_all_pooled_cards()
-    _rom_empty_label.text = "No ROMs indexed yet."
+    if AppState.storage.has_rom_directories():
+      _rom_empty_label.text = "No ROMs indexed yet."
+    else:
+      _rom_empty_label.text = "No ROM folders configured yet. Open the 'ROM Config' tab to add folders."
     _rom_empty_label.visible = true
     _rom_count_label.text = "0 ROM(s)"
     _update_rom_pager(0, 1)
@@ -847,9 +1210,9 @@ func _render_current_page() -> void:
     else:
       core_installed = not CoreResolver.resolve_core_path(core_id).is_empty()
       _core_installed_cache[core_id] = core_installed
-    var play_btn: Button = slot["play_btn"]
-    play_btn.text = "Play" if core_installed else "Need %s" % core_id
-    play_btn.disabled = not core_installed
+    var create_btn: Button = slot["create_btn"]
+    create_btn.text = "Create Challenge" if core_installed else "Need %s" % core_id
+    create_btn.disabled = not core_installed
     card.visible = true
 
   if total_pages > 1:
@@ -928,7 +1291,7 @@ func _refresh_cores_tab() -> void:
       rm_btn.pressed.connect(func() -> void: _remove_core(core_id))
       row.add_child(rm_btn)
 
-  _tabs.set_tab_title(1, "Cores (%d/%d)" % [installed_count, CoreDownloader.CORE_CATALOG.size()])
+  _tabs.set_tab_title(2, "Cores (%d/%d)" % [installed_count, CoreDownloader.CORE_CATALOG.size()])
 
 
 func _start_core_download(core_id: String) -> void:
@@ -1023,10 +1386,9 @@ func _on_open_cores_dir_pressed() -> void:
   OS.shell_open(dir_path)
 
 
-func _launch_rom_direct(_core_id: String, rom_path: String) -> void:
+func _launch_create_challenge(_core_id: String, rom_path: String) -> void:
   AppState.play_ui_sfx("confirm")
-  AppState.clear_active_challenge()
-  AppState.active_rom_path = rom_path
+  AppState.enter_create_mode(rom_path)
   get_tree().change_scene_to_file("res://scenes/emulator_player.tscn")
 
 
