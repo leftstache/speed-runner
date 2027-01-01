@@ -133,6 +133,8 @@ var _rule_engine: RuleEngine = null
 var _current_core_name: String = DEFAULT_CORE
 var _current_rom_path: String = ""
 var _active_input_map: Dictionary = NES_ACTION_TO_BUTTON
+var _active_console_id: String = InputBindings.CONSOLE_NES
+var _active_button_overrides: Dictionary = {}
 var _frame_count: int = 0
 var _quick_state: PackedByteArray = PackedByteArray()
 var _state_dialog_saving: bool = false
@@ -408,11 +410,7 @@ func _process(delta: float) -> void:
 
 
 func _read_current_input_mask() -> int:
-  var mask := 0
-  for action_name in _active_input_map:
-    if Input.is_action_pressed(action_name):
-      mask |= (1 << int(_active_input_map[action_name]))
-  return mask
+  return InputBindings.read_console_mask(_active_console_id, _active_button_overrides)
 
 
 func _set_controller_indicator_mask(mask: int) -> void:
@@ -2622,11 +2620,7 @@ func step_studio_frame() -> void:
   if not _studio_paused:
     set_studio_paused(true)
   if _creator_panel == null or not _creator_panel.is_text_input_focused():
-    var mask := 0
-    for action_name in _active_input_map:
-      if Input.is_action_pressed(action_name):
-        mask |= (1 << int(_active_input_map[action_name]))
-    host.set_input_mask(0, mask)
+    host.set_input_mask(0, _read_current_input_mask())
   else:
     host.clear_inputs()
   host.step_frame()
@@ -3076,16 +3070,21 @@ func _is_gb_core(core_name: String) -> bool:
 func _select_input_map_for_core(core_name: String) -> void:
   if _is_nes_core(core_name):
     _active_input_map = NES_ACTION_TO_BUTTON
+    _active_console_id = InputBindings.CONSOLE_NES
     controls_hint_label.text = "D-Pad | A/B (X/Z): NES A | X/Y (S/A): NES B | Start: Enter | F5/F9: State"
   elif _is_gb_core(core_name):
     _active_input_map = NES_ACTION_TO_BUTTON
+    _active_console_id = InputBindings.CONSOLE_GB
     controls_hint_label.text = "D-Pad | A/B (X/Z): GB A | X/Y (S/A): GB B | Start: Enter | F5/F9: State"
   elif _is_snes_core(core_name):
     _active_input_map = SNES_ACTION_TO_BUTTON
+    _active_console_id = InputBindings.CONSOLE_SNES
     controls_hint_label.text = "D-Pad | A: SNES B | B: SNES A | X: SNES Y | Y: SNES X | L/R | Start: Enter"
   else:
     _active_input_map = STANDARD_ACTION_TO_BUTTON
+    _active_console_id = InputBindings.CONSOLE_NES
     controls_hint_label.text = "D-Pad | ABXY (X/Z/S/A) | L/R (Q/W) | Start: Enter | F5/F9: State"
+  _active_button_overrides = AppState.storage.get_console_button_mappings(_active_console_id)
   _sync_controller_indicator_console(core_name)
 
 

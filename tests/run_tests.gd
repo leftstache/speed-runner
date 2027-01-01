@@ -43,7 +43,15 @@ func _run() -> void:
   for f in r_loc["failures"]:
     printerr("  FAIL [Localization]: ", f)
 
-  # 5. Verify all main scenes compile & load cleanly
+  # 5. Settings & per-console button remapping tests
+  var r_set := _run_settings_and_bindings_tests()
+  total_passed += int(r_set["passed"])
+  total_failed += int(r_set["failed"])
+  print("[SettingsAndBindings] passed=%d failed=%d" % [int(r_set["passed"]), int(r_set["failed"])])
+  for f in r_set["failures"]:
+    printerr("  FAIL [SettingsAndBindings]: ", f)
+
+  # 6. Verify all main scenes compile & load cleanly
   var r4 := _run_scene_load_tests()
   total_passed += int(r4["passed"])
   total_failed += int(r4["failed"])
@@ -222,12 +230,54 @@ rules:
   }
 
 
+func _run_settings_and_bindings_tests() -> Dictionary:
+  var state := { "passed": 0, "failures": [] }
+  var check := func(label: String, cond: bool) -> void:
+    if cond:
+      state["passed"] = int(state["passed"]) + 1
+    else:
+      (state["failures"] as Array).append(label)
+
+  check.call("nes_button_count", InputBindings.get_buttons_for_console("nes").size() == 8)
+  check.call("snes_button_count", InputBindings.get_buttons_for_console("snes").size() == 12)
+  check.call("gb_button_count", InputBindings.get_buttons_for_console("gb").size() == 8)
+
+  var tmp_path := "/tmp/sr_ci_bindings_%d.json" % Time.get_ticks_msec()
+  var st := UserStorage.new()
+  st.settings_path = tmp_path
+  st.load_all()
+  st.set_console_button_binding("nes", "a", "joy", JOY_BUTTON_Y)
+  st.set_console_button_binding("nes", "a", "key", KEY_SPACE)
+  st.set_console_button_binding("snes", "l", "joy", JOY_BUTTON_RIGHT_SHOULDER)
+
+  var st2 := UserStorage.new()
+  st2.settings_path = tmp_path
+  st2.load_all()
+  var nes_map := st2.get_console_button_mappings("nes")
+  var snes_map := st2.get_console_button_mappings("snes")
+  check.call("persist_nes_joy", int(nes_map["a"]["joy"]) == JOY_BUTTON_Y)
+  check.call("persist_nes_key", int(nes_map["a"]["key"]) == KEY_SPACE)
+  check.call("persist_snes_independent", int(snes_map["l"]["joy"]) == JOY_BUTTON_RIGHT_SHOULDER and st2.get_console_button_mappings("gb").is_empty())
+
+  st2.reset_console_button_mappings("nes")
+  check.call("reset_nes_only", st2.get_console_button_mappings("nes").is_empty() and not st2.get_console_button_mappings("snes").is_empty())
+  if FileAccess.file_exists(tmp_path):
+    DirAccess.remove_absolute(tmp_path)
+
+  return {
+    "passed": int(state["passed"]),
+    "failed": (state["failures"] as Array).size(),
+    "failures": state["failures"],
+  }
+
+
 func _run_scene_load_tests() -> Dictionary:
   var state := { "passed": 0, "failures": [] }
   var scenes := [
     "res://scenes/main_menu.tscn",
     "res://scenes/challenge_browser.tscn",
     "res://scenes/library_manager.tscn",
+    "res://scenes/settings_screen.tscn",
     "res://scenes/emulator_player.tscn",
   ]
   for path in scenes:

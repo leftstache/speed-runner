@@ -26,6 +26,7 @@ func _load_settings() -> void:
     "collection_directories": [],
     "rom_tag_filters": {},
     "locale": "en",
+    "button_mappings": {},
   }
   if not FileAccess.file_exists(settings_path):
     return
@@ -38,6 +39,8 @@ func _load_settings() -> void:
       _settings["collection_directories"] = parsed["collection_directories"]
     if parsed.has("locale") and not str(parsed["locale"]).strip_edges().is_empty():
       _settings["locale"] = str(parsed["locale"]).strip_edges().to_lower()
+    if parsed.has("button_mappings") and parsed["button_mappings"] is Dictionary:
+      _settings["button_mappings"] = parsed["button_mappings"]
     if parsed.has("rom_tag_filters") and parsed["rom_tag_filters"] is Dictionary:
       var clean_filters: Dictionary = {}
       var raw_filters: Dictionary = parsed["rom_tag_filters"]
@@ -134,6 +137,44 @@ func set_locale(locale_code: String) -> void:
     clean = "en"
   _settings["locale"] = clean
   save_settings()
+
+
+func get_console_button_mappings(console_id: String) -> Dictionary:
+  var cid := console_id.strip_edges().to_lower()
+  var all_maps: Variant = _settings.get("button_mappings", {})
+  if all_maps is Dictionary and all_maps.has(cid) and all_maps[cid] is Dictionary:
+    return (all_maps[cid] as Dictionary).duplicate(true)
+  return {}
+
+
+func set_console_button_binding(console_id: String, button_key: String, kind: String, code: int) -> void:
+  var cid := console_id.strip_edges().to_lower()
+  var bkey := button_key.strip_edges().to_lower()
+  var k := kind.strip_edges().to_lower()
+  if cid.is_empty() or bkey.is_empty() or (k != "joy" and k != "key"):
+    return
+  if not (_settings.get("button_mappings", null) is Dictionary):
+    _settings["button_mappings"] = {}
+  var all_maps: Dictionary = _settings["button_mappings"]
+  if not (all_maps.get(cid, null) is Dictionary):
+    all_maps[cid] = {}
+  var cmap: Dictionary = all_maps[cid]
+  if not (cmap.get(bkey, null) is Dictionary):
+    cmap[bkey] = {}
+  var entry: Dictionary = cmap[bkey]
+  entry[k] = code
+  cmap[bkey] = entry
+  all_maps[cid] = cmap
+  _settings["button_mappings"] = all_maps
+  save_settings()
+
+
+func reset_console_button_mappings(console_id: String) -> void:
+  var cid := console_id.strip_edges().to_lower()
+  var all_maps: Variant = _settings.get("button_mappings", {})
+  if all_maps is Dictionary and all_maps.has(cid):
+    (all_maps as Dictionary).erase(cid)
+    save_settings()
 
 
 static func _normalize_dir_path(dir_path: String) -> String:

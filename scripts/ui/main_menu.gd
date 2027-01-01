@@ -49,6 +49,15 @@ class CarouselIcon extends Control:
         # Cartridge label box
         var lbl := Rect2(cart.position + Vector2(12.0, cart.size.y * 0.36), Vector2(cart.size.x - 24.0, cart.size.y * 0.46))
         draw_rect(lbl, Color(accent.r, accent.g, accent.b, 0.55), true)
+      "settings":
+        # Gear / settings cog emblem
+        draw_arc(c, r * 0.34, 0.0, TAU, 32, accent, 4.5, true)
+        draw_circle(c, r * 0.16, Color(accent.r, accent.g, accent.b, 0.35))
+        for i in range(8):
+          var ang := float(i) * (TAU / 8.0)
+          var p0 := c + Vector2(cos(ang), sin(ang)) * (r * 0.38)
+          var p1 := c + Vector2(cos(ang), sin(ang)) * (r * 0.58)
+          draw_line(p0, p1, accent, 7.0, true)
       "quit":
         # Power icon
         draw_arc(c, r * 0.46, -PI * 0.25, PI * 1.25, 36, accent, 5.0, true)
@@ -97,6 +106,15 @@ func _ready() -> void:
       "icon": "library",
       "accent": Color("#7c8cff"),
       "action": _on_library_pressed,
+    },
+    {
+      "name": "SettingsButton",
+      "title": AppState.t("menu.settings.title"),
+      "subtitle": AppState.t("menu.settings.subtitle"),
+      "desc": AppState.t("menu.settings.desc"),
+      "icon": "settings",
+      "accent": Color("#4cc9f0"),
+      "action": _on_settings_pressed,
     },
     {
       "name": "QuitButton",
@@ -496,6 +514,12 @@ func _on_library_pressed() -> void:
   AppState.library_return_scene = "res://scenes/main_menu.tscn"
   AppState.library_initial_tab = 0
   get_tree().change_scene_to_file("res://scenes/library_manager.tscn")
+
+
+func _on_settings_pressed() -> void:
+  AppState.play_ui_sfx("confirm")
+  AppState.clear_active_challenge()
+  get_tree().change_scene_to_file("res://scenes/settings_screen.tscn")
 
 
 func _on_quit_pressed() -> void:
