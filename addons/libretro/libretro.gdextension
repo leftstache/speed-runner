@@ -6,8 +6,8 @@ reloadable = true
 
 [libraries]
 
-macos.debug = "res://addons/libretro/bin/libgdlibretro.macos.template_debug.framework"
-macos.release = "res://addons/libretro/bin/libgdlibretro.macos.template_release.framework"
+macos.debug = "res://addons/libretro/bin/libgdlibretro.macos.template_debug.dylib"
+macos.release = "res://addons/libretro/bin/libgdlibretro.macos.template_release.dylib"
 windows.debug.x86_64 = "res://addons/libretro/bin/libgdlibretro.windows.template_debug.x86_64.dll"
 windows.release.x86_64 = "res://addons/libretro/bin/libgdlibretro.windows.template_release.x86_64.dll"
 linux.debug.x86_64 = "res://addons/libretro/bin/libgdlibretro.linux.template_debug.x86_64.so"

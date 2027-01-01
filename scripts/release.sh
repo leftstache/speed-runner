@@ -203,7 +203,7 @@ resolve_platforms() {
 
   local out=()
   IFS=',' read -r -a parts <<< "$raw"
-  for p in "${parts[@]}"; do
+  for p in ${parts[@]+"${parts[@]}"}; do
     local clean
     clean="$(echo "$p" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
     case "$clean" in
@@ -254,8 +254,8 @@ clean_outputs() {
         macos)
           local extra=()
           [[ -n "${OSXCROSS_SDK:-}" ]] && extra+=("osxcross_sdk=$OSXCROSS_SDK")
-          (cd "$NATIVE_DIR" && "$scons_cmd" -c platform=macos target=template_release arch=universal production=yes "${extra[@]}" >/dev/null 2>&1 || true)
-          rm -rf "$ADDON_BIN_DIR"/libgdlibretro.macos.template_release.framework
+          (cd "$NATIVE_DIR" && "$scons_cmd" -c platform=macos target=template_release arch=universal production=yes ${extra[@]+"${extra[@]}"} >/dev/null 2>&1 || true)
+          rm -rf "$ADDON_BIN_DIR"/libgdlibretro.macos.template_release*.dylib "$ADDON_BIN_DIR"/libgdlibretro.macos.template_release.framework
           ;;
       esac
     done
@@ -283,14 +283,14 @@ build_native() {
           extra+=("use_mingw=yes")
         fi
       fi
-      (cd "$NATIVE_DIR" && "$scons_cmd" platform=windows target=template_release arch=x86_64 production=yes "${extra[@]}" -j"$jobs")
+      (cd "$NATIVE_DIR" && "$scons_cmd" platform=windows target=template_release arch=x86_64 production=yes ${extra[@]+"${extra[@]}"} -j"$jobs")
       [[ -f "$ADDON_BIN_DIR/libgdlibretro.windows.template_release.x86_64.dll" ]] || die "Expected Windows release .dll was not produced."
       ;;
     macos)
       local extra=()
       [[ -n "${OSXCROSS_SDK:-}" ]] && extra+=("osxcross_sdk=$OSXCROSS_SDK")
-      (cd "$NATIVE_DIR" && "$scons_cmd" platform=macos target=template_release arch=universal production=yes "${extra[@]}" -j"$jobs")
-      [[ -d "$ADDON_BIN_DIR/libgdlibretro.macos.template_release.framework" ]] || die "Expected macOS release .framework was not produced."
+      (cd "$NATIVE_DIR" && "$scons_cmd" platform=macos target=template_release arch=universal production=yes ${extra[@]+"${extra[@]}"} -j"$jobs")
+      [[ -f "$ADDON_BIN_DIR/libgdlibretro.macos.template_release.dylib" ]] || die "Expected macOS release .dylib was not produced."
       ;;
   esac
 }

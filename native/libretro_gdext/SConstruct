@@ -12,8 +12,8 @@ out_dir = "../../addons/libretro/bin"
 
 if env["platform"] == "macos":
     library = env.SharedLibrary(
-        "{}/libgdlibretro.{}.{}.framework/libgdlibretro.{}.{}".format(
-            out_dir, env["platform"], env["target"], env["platform"], env["target"]
+        "{}/libgdlibretro.{}.{}{}".format(
+            out_dir, env["platform"], env["target"], env["SHLIBSUFFIX"]
         ),
         source=sources,
     )
