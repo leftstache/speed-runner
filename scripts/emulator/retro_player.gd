@@ -1147,7 +1147,7 @@ func _reload_active_challenge_from_disk() -> void:
     for i in range(_playlist_challenges.size()):
       var ch := _playlist_challenges[i]
       if ch != null and not ch.file_path.is_empty():
-        var reloaded := ChallengeLoader.load_challenge(ch.file_path)
+        var reloaded := ChallengeLoader.load_challenge(ch.file_path, AppState.get_locale())
         if reloaded != null and reloaded.is_valid():
           _playlist_challenges[i] = reloaded
     _active_challenge = _playlist_challenges[_playlist_index]
@@ -1158,7 +1158,7 @@ func _reload_active_challenge_from_disk() -> void:
     return
   if _active_challenge == null or _active_challenge.file_path.is_empty():
     return
-  var fresh := ChallengeLoader.load_challenge(_active_challenge.file_path)
+  var fresh := ChallengeLoader.load_challenge(_active_challenge.file_path, AppState.get_locale())
   if fresh == null or not fresh.is_valid():
     if fresh != null:
       push_warning("SpeedRunner | Failed to reload manifest on retry: %s" % fresh.load_error)

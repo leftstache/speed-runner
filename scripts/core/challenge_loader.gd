@@ -23,7 +23,50 @@ static func normalize_challenge_id(path_or_name: String) -> String:
   return fname.get_basename()
 
 
-static func load_challenge(path: String) -> ChallengeData:
+static func resolve_localized_field(dict: Dictionary, base_key: String, locale_code: String = "", default_fallback: String = "") -> String:
+  if dict.is_empty():
+    return default_fallback
+  var clean_loc := locale_code.strip_edges().to_lower().replace("_", "-")
+  var candidates: Array[String] = []
+  if not clean_loc.is_empty():
+    candidates.append(clean_loc)
+    var dash_idx := clean_loc.find("-")
+    if dash_idx > 0:
+      var primary := clean_loc.substr(0, dash_idx)
+      if not candidates.has(primary):
+        candidates.append(primary)
+
+  var lower_map: Dictionary = {}
+  for k in dict.keys():
+    lower_map[str(k).strip_edges().to_lower()] = dict[k]
+
+  var base_low := base_key.strip_edges().to_lower()
+
+  # 1. Active locale suffixed key (e.g. details.es, message.es)
+  for cand in candidates:
+    var loc_key := "%s.%s" % [base_low, cand]
+    if lower_map.has(loc_key) and lower_map[loc_key] != null:
+      var val := str(lower_map[loc_key]).strip_edges()
+      if not val.is_empty():
+        return val
+
+  # 2. Default un-suffixed base key (e.g. details, message)
+  if lower_map.has(base_low) and lower_map[base_low] != null:
+    var base_val := str(lower_map[base_low]).strip_edges()
+    if not base_val.is_empty():
+      return base_val
+
+  # 3. English suffixed fallback if author only provided .en keys
+  var en_key := "%s.en" % base_low
+  if lower_map.has(en_key) and lower_map[en_key] != null:
+    var en_val := str(lower_map[en_key]).strip_edges()
+    if not en_val.is_empty():
+      return en_val
+
+  return default_fallback
+
+
+static func load_challenge(path: String, locale_code: String = "") -> ChallengeData:
   var clean_path := path.strip_edges()
   while clean_path.ends_with("/") or clean_path.ends_with("\\"):
     clean_path = clean_path.substr(0, clean_path.length() - 1)
@@ -33,7 +76,7 @@ static func load_challenge(path: String) -> ChallengeData:
   challenge.id = normalize_challenge_id(clean_path)
 
   if DirAccess.dir_exists_absolute(clean_path):
-    return _load_challenge_from_directory(challenge, clean_path)
+    return _load_challenge_from_directory(challenge, clean_path, locale_code)
 
   if not FileAccess.file_exists(clean_path):
     challenge.load_error = "Challenge path does not exist: %s" % clean_path
@@ -51,7 +94,7 @@ static func load_challenge(path: String) -> ChallengeData:
     return challenge
 
   var manifest_text := zip.read_file(MANIFEST_ENTRY).get_string_from_utf8()
-  if not _populate_from_manifest(challenge, manifest_text, clean_path.get_file()):
+  if not _populate_from_manifest(challenge, manifest_text, clean_path.get_file(), locale_code):
     zip.close()
     return challenge
 
@@ -68,14 +111,14 @@ static func load_challenge(path: String) -> ChallengeData:
   return challenge
 
 
-static func _load_challenge_from_directory(challenge: ChallengeData, dir_path: String) -> ChallengeData:
+static func _load_challenge_from_directory(challenge: ChallengeData, dir_path: String, locale_code: String = "") -> ChallengeData:
   var manifest_path := dir_path.path_join(MANIFEST_ENTRY)
   if not FileAccess.file_exists(manifest_path):
     challenge.load_error = "Missing %s in %s" % [MANIFEST_ENTRY, dir_path.get_file()]
     return challenge
 
   var manifest_text := FileAccess.get_file_as_string(manifest_path)
-  if not _populate_from_manifest(challenge, manifest_text, dir_path.get_file()):
+  if not _populate_from_manifest(challenge, manifest_text, dir_path.get_file(), locale_code):
     return challenge
 
   var state_path := dir_path.path_join(STATE_ENTRY)
@@ -93,15 +136,15 @@ static func _load_challenge_from_directory(challenge: ChallengeData, dir_path: S
   return challenge
 
 
-static func _populate_from_manifest(challenge: ChallengeData, manifest_text: String, source_label: String) -> bool:
+static func _populate_from_manifest(challenge: ChallengeData, manifest_text: String, source_label: String, locale_code: String = "") -> bool:
   var parsed: Variant = MiniYamlParser.parse(manifest_text)
   if not (parsed is Dictionary):
     challenge.load_error = "Invalid %s format in %s" % [MANIFEST_ENTRY, source_label]
     return false
 
   var root: Dictionary = parsed
-  challenge.name = str(root.get("name", challenge.id)).strip_edges()
-  challenge.details = str(root.get("details", "")).strip_edges()
+  challenge.name = resolve_localized_field(root, "name", locale_code, challenge.id)
+  challenge.details = resolve_localized_field(root, "details", locale_code, "")
   challenge.core = str(root.get("core", "")).strip_edges().to_lower()
 
   var rom_dict: Variant = root.get("rom", {})
@@ -122,10 +165,10 @@ static func _populate_from_manifest(challenge: ChallengeData, manifest_text: Str
   if rules_dict is Dictionary:
     if rules_dict.has("time-limit") and rules_dict["time-limit"] != null:
       challenge.time_limit_seconds = parse_duration_seconds(str(rules_dict["time-limit"]))
-    challenge.win_rules = _parse_rule_list(rules_dict.get("win-state", []), "win")
-    challenge.lose_rules = _parse_rule_list(rules_dict.get("lose-state", []), "lose")
-    challenge.cheer_rules = _parse_rule_list(rules_dict.get("cheer-state", []), "cheer")
-    challenge.latch_rules = _parse_rule_list(rules_dict.get("latch-state", []), "latch")
+    challenge.win_rules = _parse_rule_list(rules_dict.get("win-state", []), "win", locale_code)
+    challenge.lose_rules = _parse_rule_list(rules_dict.get("lose-state", []), "lose", locale_code)
+    challenge.cheer_rules = _parse_rule_list(rules_dict.get("cheer-state", []), "cheer", locale_code)
+    challenge.latch_rules = _parse_rule_list(rules_dict.get("latch-state", []), "latch", locale_code)
 
   # Support medals either at root (`medals:`) or inside `rules:` (`rules.medals:`).
   var medals_dict: Variant = root.get("medals", null)
@@ -142,7 +185,7 @@ static func _populate_from_manifest(challenge: ChallengeData, manifest_text: Str
   return true
 
 
-static func load_all_in_directory(dir_path: String) -> Array[ChallengeData]:
+static func load_all_in_directory(dir_path: String, locale_code: String = "") -> Array[ChallengeData]:
   var results: Array[ChallengeData] = []
   if dir_path.is_empty() or not DirAccess.dir_exists_absolute(dir_path):
     return results
@@ -177,7 +220,7 @@ static func load_all_in_directory(dir_path: String) -> Array[ChallengeData]:
   keys.sort()
 
   for key in keys:
-    results.append(load_challenge(str(selected[key]["path"])))
+    results.append(load_challenge(str(selected[key]["path"]), locale_code))
 
   results.sort_custom(func(a: ChallengeData, b: ChallengeData) -> bool:
     var a_name := a.name.strip_edges() if not a.name.strip_edges().is_empty() else a.id
@@ -225,7 +268,7 @@ static func _parse_int_value(raw: Variant, default_val: int) -> int:
   return default_val
 
 
-static func _parse_rule_list(raw_list: Variant, kind: String) -> Array[Dictionary]:
+static func _parse_rule_list(raw_list: Variant, kind: String, locale_code: String = "") -> Array[Dictionary]:
   var out: Array[Dictionary] = []
   if not (raw_list is Array):
     return out
@@ -241,14 +284,15 @@ static func _parse_rule_list(raw_list: Variant, kind: String) -> Array[Dictionar
           values.append(expr)
     var delay_frames := maxi(0, str(item.get("delay", "0")).strip_edges().to_int())
     var forgiveness_frames := maxi(0, str(item.get("forgiveness-frames", item.get("forgiveness_frames", "0"))).strip_edges().to_int())
+    var rule_name := str(item.get("name", "")).strip_edges() if kind == "latch" else resolve_localized_field(item, "name", locale_code, "")
     var entry := {
-      "name": str(item.get("name", "")).strip_edges(),
+      "name": rule_name,
       "delay": delay_frames,
       "forgiveness_frames": forgiveness_frames,
       "values": values,
     }
     if kind == "lose":
-      entry["message"] = str(item.get("message", entry["name"])).strip_edges()
+      entry["message"] = resolve_localized_field(item, "message", locale_code, entry["name"])
       var effect := str(item.get("effect", "")).strip_edges().to_lower()
       if effect == "prevent_win":
         effect = "prevent-win"

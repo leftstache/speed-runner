@@ -172,6 +172,49 @@ func _run_localization_tests() -> Dictionary:
   if FileAccess.file_exists(tmp_path):
     DirAccess.remove_absolute(tmp_path)
 
+  # Challenge manifest localization (details.es / message.es / fallback to base & .en)
+  var loc_dir := "/tmp/sr_ci_loc_challenge_%d.challenge" % Time.get_ticks_msec()
+  DirAccess.make_dir_recursive_absolute(loc_dir)
+  var loc_manifest := """name: Mushroom Run
+name.es: Carrera del Champiñón
+details: Default details
+details.en: English details
+details.es: Detalles en español
+core: fceumm
+rom:
+  description: test.nes
+  sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+rules:
+  latch-state:
+    - name: HasPowerup
+      values:
+        - "$0000 == 1"
+  lose-state:
+    - name: Died
+      message: You died!
+      message.es: ¡Moriste!
+      values:
+        - "$000E == 1"
+"""
+  var lf := FileAccess.open(loc_dir.path_join("manifest.yml"), FileAccess.WRITE)
+  lf.store_string(loc_manifest)
+  lf.close()
+
+  var ch_en := ChallengeLoader.load_challenge(loc_dir, "en")
+  check.call("manifest_loc_en_details", ch_en.details == "English details")
+  check.call("manifest_loc_en_message_fallback", ch_en.lose_rules[0]["message"] == "You died!")
+  check.call("manifest_loc_latch_preserved", ch_en.latch_rules[0]["name"] == "HasPowerup")
+
+  var ch_es := ChallengeLoader.load_challenge(loc_dir, "es")
+  check.call("manifest_loc_es_name", ch_es.name == "Carrera del Champiñón")
+  check.call("manifest_loc_es_details", ch_es.details == "Detalles en español")
+  check.call("manifest_loc_es_message", ch_es.lose_rules[0]["message"] == "¡Moriste!")
+
+  var ch_fr := ChallengeLoader.load_challenge(loc_dir, "fr")
+  check.call("manifest_loc_fr_fallback_base", ch_fr.details == "Default details" and ch_fr.lose_rules[0]["message"] == "You died!")
+
+  RomLibrary._remove_dir_recursive(loc_dir)
+
   return {
     "passed": int(state["passed"]),
     "failed": (state["failures"] as Array).size(),

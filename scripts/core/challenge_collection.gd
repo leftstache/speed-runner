@@ -173,7 +173,7 @@ static func git_pull_collection(dir_path: String) -> Dictionary:
   }
 
 
-static func load_from_directory(dir_path: String, default_dir: String = "") -> ChallengeCollection:
+static func load_from_directory(dir_path: String, default_dir: String = "", locale_code: String = "") -> ChallengeCollection:
   var col := ChallengeCollection.new()
   var clean := dir_path.strip_edges().simplify_path()
   while clean.length() > 1 and (clean.ends_with("/") or clean.ends_with("\\")):
@@ -211,13 +211,16 @@ static func load_from_directory(dir_path: String, default_dir: String = "") -> C
     if parsed is Dictionary:
       var root: Dictionary = parsed
       col.has_manifest = true
-      var parsed_name := str(root.get("name", "")).strip_edges()
+      var parsed_name := ChallengeLoader.resolve_localized_field(root, "name", locale_code, "")
       if not parsed_name.is_empty():
         col.name = parsed_name
       col.version = str(root.get("version", "")).strip_edges()
       col.author = str(root.get("author", "")).strip_edges()
-      col.description = str(root.get("description", root.get("details", ""))).strip_edges()
-      col.playlists = _parse_playlists(root, col.path)
+      var desc := ChallengeLoader.resolve_localized_field(root, "description", locale_code, "")
+      if desc.is_empty():
+        desc = ChallengeLoader.resolve_localized_field(root, "details", locale_code, "")
+      col.description = desc
+      col.playlists = _parse_playlists(root, col.path, locale_code)
 
   # Load optional root icon.png
   var icon_path := clean.path_join(ICON_FILENAME)
@@ -231,7 +234,7 @@ static func load_from_directory(dir_path: String, default_dir: String = "") -> C
   return col
 
 
-static func _parse_playlists(root: Dictionary, collection_path: String) -> Array[PlaylistData]:
+static func _parse_playlists(root: Dictionary, collection_path: String, locale_code: String = "") -> Array[PlaylistData]:
   var out: Array[PlaylistData] = []
   var raw_list: Variant = root.get("playlist", root.get("playlists", []))
   if not (raw_list is Array):
@@ -243,13 +246,14 @@ static func _parse_playlists(root: Dictionary, collection_path: String) -> Array
     if not (item is Dictionary):
       continue
     var entry: Dictionary = item
-    var pname := str(entry.get("name", "")).strip_edges()
+    var base_name := str(entry.get("name", "")).strip_edges()
+    var pname := ChallengeLoader.resolve_localized_field(entry, "name", locale_code, base_name)
     if pname.is_empty():
       pname = "Super Challenge %d" % (idx + 1)
 
     var base_id := str(entry.get("id", "")).strip_edges()
     if base_id.is_empty():
-      base_id = ChallengeExporter.slugify(pname)
+      base_id = ChallengeExporter.slugify(base_name if not base_name.is_empty() else pname)
     if base_id.is_empty():
       base_id = "playlist-%d" % (idx + 1)
     var unique_id := base_id
@@ -262,7 +266,10 @@ static func _parse_playlists(root: Dictionary, collection_path: String) -> Array
     var pl := PlaylistData.new()
     pl.id = unique_id
     pl.name = pname
-    pl.details = str(entry.get("details", entry.get("description", ""))).strip_edges()
+    var pdetails := ChallengeLoader.resolve_localized_field(entry, "details", locale_code, "")
+    if pdetails.is_empty():
+      pdetails = ChallengeLoader.resolve_localized_field(entry, "description", locale_code, "")
+    pl.details = pdetails
     pl.collection_path = collection_path
 
     var raw_medals: Variant = entry.get("medals", {})

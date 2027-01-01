@@ -242,14 +242,15 @@ func set_active_collection_directory(dir_path: String) -> void:
 
 
 func get_active_collection() -> ChallengeCollection:
-  return ChallengeCollection.load_from_directory(get_challenge_directory(), get_default_collection_directory())
+  return ChallengeCollection.load_from_directory(get_challenge_directory(), get_default_collection_directory(), get_locale())
 
 
 func get_all_collections() -> Array[ChallengeCollection]:
   var out: Array[ChallengeCollection] = []
   var default_dir := get_default_collection_directory()
+  var loc := get_locale()
   for dir_path in get_collection_directories():
-    out.append(ChallengeCollection.load_from_directory(dir_path, default_dir))
+    out.append(ChallengeCollection.load_from_directory(dir_path, default_dir, loc))
   return out
 
 

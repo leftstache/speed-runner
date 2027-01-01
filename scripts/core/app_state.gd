@@ -282,7 +282,7 @@ func set_locale(code: String) -> String:
 
 
 func load_challenges() -> Array[ChallengeData]:
-  return ChallengeLoader.load_all_in_directory(storage.get_challenge_directory())
+  return ChallengeLoader.load_all_in_directory(storage.get_challenge_directory(), get_locale())
 
 
 func select_challenge_for_play(challenge: ChallengeData, rom_path: String) -> void:
