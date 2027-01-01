@@ -45,12 +45,12 @@ jobs:
         if: steps.cache-godot.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.cache/godot-ci ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
-          curl -fSL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64.zip"
+          curl -fSL --retry 3 --retry-delay 5 -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64.zip"
           unzip -o -q /tmp/godot.zip -d ~/.cache/godot-ci
           chmod +x ~/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64
           rm -f /tmp/godot.zip
 
-          curl -fSL -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
+          curl -fSL --retry 3 --retry-delay 5 -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
           unzip -o -q /tmp/templates.tpz -d /tmp/godot_templates
           mv -f /tmp/godot_templates/templates/* ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}/
           rm -rf /tmp/templates.tpz /tmp/godot_templates

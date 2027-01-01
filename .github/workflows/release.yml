@@ -69,7 +69,7 @@ jobs:
           sudo apt-get install -y build-essential zip unzip
           if [[ "${{ matrix.platform }}" == "linux" ]]; then
             mkdir -p ~/.cache/appimagetool
-            curl -fSL -o ~/.cache/appimagetool/appimagetool-x86_64.AppImage \
+            curl -fSL --retry 3 --retry-delay 5 -o ~/.cache/appimagetool/appimagetool-x86_64.AppImage \
               "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
             chmod +x ~/.cache/appimagetool/appimagetool-x86_64.AppImage
           elif [[ "${{ matrix.platform }}" == "windows" ]]; then
@@ -98,12 +98,12 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && steps.cache-godot-linux.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.cache/godot-ci ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
-          curl -fSL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64.zip"
+          curl -fSL --retry 3 --retry-delay 5 -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64.zip"
           unzip -o -q /tmp/godot.zip -d ~/.cache/godot-ci
           chmod +x ~/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64
           rm -f /tmp/godot.zip
 
-          curl -fSL -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
+          curl -fSL --retry 3 --retry-delay 5 -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
           unzip -o -q /tmp/templates.tpz -d /tmp/godot_templates
           mv -f /tmp/godot_templates/templates/* ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}/
           rm -rf /tmp/templates.tpz /tmp/godot_templates
@@ -116,18 +116,19 @@ jobs:
           path: |
             ~/.cache/godot-ci
             ~/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
-          key: godot-${{ env.GODOT_VERSION }}-macos-universal
+          key: godot-${{ env.GODOT_VERSION }}-macos-${{ runner.arch }}
 
       - name: Install Godot ${{ env.GODOT_VERSION }} and export templates (macOS host)
         if: matrix.os == 'macos-latest' && steps.cache-godot-macos.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.cache/godot-ci "$HOME/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}"
-          curl -fSL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_macos.universal.zip"
+          MAC_ARCH="$(uname -m)"
+          curl -fSL --retry 3 --retry-delay 5 -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_macos.${MAC_ARCH}.zip"
           unzip -o -q /tmp/godot.zip -d ~/.cache/godot-ci
           chmod +x ~/.cache/godot-ci/Godot.app/Contents/MacOS/Godot
           rm -f /tmp/godot.zip
 
-          curl -fSL -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
+          curl -fSL --retry 3 --retry-delay 5 -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
           unzip -o -q /tmp/templates.tpz -d /tmp/godot_templates
           mv -f /tmp/godot_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}/"
           rm -rf /tmp/templates.tpz /tmp/godot_templates
