@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR_NAME: "4.8.stable"
+  GODOT_CPP_BRANCH: "10.0.1-stable"
+
+jobs:
+  test-and-build:
+    name: Test & Build (Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python & SCons
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential zip unzip
+          python3 -m pip install --upgrade scons
+
+      - name: Cache Godot binary and export templates
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot-ci
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} and export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/godot-ci ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
+          curl -fSL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64.zip"
+          unzip -o -q /tmp/godot.zip -d ~/.cache/godot-ci
+          chmod +x ~/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64
+          rm -f /tmp/godot.zip
+
+          curl -fSL -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
+          unzip -o -q /tmp/templates.tpz -d /tmp/godot_templates
+          mv -f /tmp/godot_templates/templates/* ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}/
+          rm -rf /tmp/templates.tpz /tmp/godot_templates
+
+      - name: Cache godot-cpp
+        id: cache-godot-cpp
+        uses: actions/cache@v4
+        with:
+          path: native/libretro_gdext/godot-cpp
+          key: godot-cpp-${{ env.GODOT_CPP_BRANCH }}-linux-${{ hashFiles('native/libretro_gdext/SConstruct') }}
+
+      - name: Clone godot-cpp
+        if: steps.cache-godot-cpp.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "${{ env.GODOT_CPP_BRANCH }}" https://github.com/godotengine/godot-cpp.git native/libretro_gdext/godot-cpp
+
+      - name: Build native GDExtension (debug + release)
+        run: |
+          cd native/libretro_gdext
+          scons platform=linux target=template_debug arch=x86_64 -j$(nproc)
+          scons platform=linux target=template_release arch=x86_64 production=yes -j$(nproc)
+
+      - name: Import project and run headless test suite
+        run: |
+          GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64"
+          "$GODOT_BIN" --headless --path . --import
+          "$GODOT_BIN" --headless --path . --script res://tests/run_tests.gd
+
+      - name: Verify Linux release export & packaging
+        run: |
+          GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64" \
+            ./scripts/release.sh --platform linux --skip-clean --skip-native

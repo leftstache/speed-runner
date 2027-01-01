@@ -1,0 +1,232 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.1.0) to build artifacts for"
+        required: true
+        type: string
+      bump_version:
+        description: "Increment minor version on main after publishing"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR_NAME: "4.8.stable"
+  GODOT_CPP_BRANCH: "10.0.1-stable"
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            os: ubuntu-latest
+          - platform: windows
+            os: ubuntu-latest
+          - platform: macos
+            os: macos-14
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="${{ inputs.tag }}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building release tag=$TAG (version=$VERSION)"
+
+      - name: Set up Python & SCons
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux/Windows build dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential zip unzip
+          if [[ "${{ matrix.platform }}" == "windows" ]]; then
+            sudo apt-get install -y mingw-w64
+            sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+            sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          fi
+          python3 -m pip install --upgrade scons
+
+      - name: Install macOS build dependencies
+        if: matrix.os == 'macos-14'
+        run: |
+          python3 -m pip install --upgrade scons
+
+      - name: Cache Godot binary and export templates (Linux host)
+        if: matrix.os == 'ubuntu-latest'
+        id: cache-godot-linux
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot-ci
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} and export templates (Linux host)
+        if: matrix.os == 'ubuntu-latest' && steps.cache-godot-linux.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/godot-ci ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
+          curl -fSL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64.zip"
+          unzip -o -q /tmp/godot.zip -d ~/.cache/godot-ci
+          chmod +x ~/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64
+          rm -f /tmp/godot.zip
+
+          curl -fSL -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
+          unzip -o -q /tmp/templates.tpz -d /tmp/godot_templates
+          mv -f /tmp/godot_templates/templates/* ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}/
+          rm -rf /tmp/templates.tpz /tmp/godot_templates
+
+      - name: Cache Godot binary and export templates (macOS host)
+        if: matrix.os == 'macos-14'
+        id: cache-godot-macos
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot-ci
+            ~/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}
+          key: godot-${{ env.GODOT_VERSION }}-macos-universal
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} and export templates (macOS host)
+        if: matrix.os == 'macos-14' && steps.cache-godot-macos.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/godot-ci "$HOME/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}"
+          curl -fSL -o /tmp/godot.zip "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_macos.universal.zip"
+          unzip -o -q /tmp/godot.zip -d ~/.cache/godot-ci
+          chmod +x ~/.cache/godot-ci/Godot.app/Contents/MacOS/Godot
+          rm -f /tmp/godot.zip
+
+          curl -fSL -o /tmp/templates.tpz "https://github.com/godotengine/godot-builds/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
+          unzip -o -q /tmp/templates.tpz -d /tmp/godot_templates
+          mv -f /tmp/godot_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR_NAME }}/"
+          rm -rf /tmp/templates.tpz /tmp/godot_templates
+
+      - name: Build and package release (${{ matrix.platform }})
+        shell: bash
+        run: |
+          if [[ "${{ matrix.os }}" == "macos-14" ]]; then
+            GODOT_BIN="$HOME/.cache/godot-ci/Godot.app/Contents/MacOS/Godot"
+          else
+            GODOT_BIN="$HOME/.cache/godot-ci/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64"
+          fi
+          GODOT_BIN="$GODOT_BIN" ./scripts/release.sh \
+            --platform "${{ matrix.platform }}" \
+            --version "${{ steps.meta.outputs.version }}"
+
+      - name: Upload platform release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Attach Artifacts to GitHub Release
+    needs: [build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="${{ inputs.tag }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate combined SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload artifacts to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ steps.meta.outputs.tag }}" \
+            release-assets/*.tar.gz \
+            release-assets/*.zip \
+            release-assets/SHA256SUMS.txt \
+            --repo "${{ github.repository }}" \
+            --clobber
+
+  bump-version:
+    name: Increment Minor Version on main
+    needs: [publish-release]
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.bump_version == true)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Increment minor version in project.godot
+        id: bump
+        run: |
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="${{ inputs.tag }}"
+          fi
+          NEW_VER="$(python3 scripts/bump_minor_version.py --released-version "$TAG")"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "new_version=$NEW_VER" >> "$GITHUB_OUTPUT"
+          echo "Next version on main: $NEW_VER"
+
+      - name: Commit and push bumped version to main
+        run: |
+          if git diff --quiet project.godot; then
+            echo "project.godot is already at or ahead of ${{ steps.bump.outputs.new_version }}; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add project.godot
+          git commit -m "Bump version to ${{ steps.bump.outputs.new_version }} after ${{ steps.bump.outputs.tag }} release [skip ci]"
+          git push origin HEAD:main
