@@ -25,6 +25,12 @@ rom-patch:
   - patches/practice.bps
   - patches/custom.ips
 
+# Optional: RAM addresses to write after loading starting-state.state and before the countdown/timer starts.
+# Accepts either a map (`$ADDRESS: value` or `$ADDRESS: [b0, b1, ...]`) or a list of `{ address, value }`.
+initial-ram:
+  $0756: 2       # e.g. Fire Mario power-up state (decimal or 0x / $ hex)
+  $075A: 0x05
+
 # Optional: restrict or enable which emulated buttons work during this challenge.
 # When omitted, Start and Select are disabled by default and all other buttons are enabled.
 # Valid names: a, b, x, y, l, r, start, select, up, down, left, right

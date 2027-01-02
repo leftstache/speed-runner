@@ -15,6 +15,7 @@ var core: String = ""
 var rom_description: String = ""
 var rom_sha256: String = ""
 var rom_patches: PackedStringArray = PackedStringArray()
+var initial_ram_writes: Array[Dictionary] = []
 var enabled_buttons_defined: bool = false
 var enabled_buttons: PackedStringArray = PackedStringArray()
 
@@ -172,3 +173,15 @@ func get_enabled_button_mask() -> int:
     if btn_id >= 0:
       mask |= (1 << btn_id)
   return mask
+
+
+func apply_initial_ram(write_ram_u8: Callable) -> int:
+  if initial_ram_writes.is_empty() or not write_ram_u8.is_valid():
+    return 0
+  var applied := 0
+  for entry in initial_ram_writes:
+    var addr := int(entry.get("address", -1))
+    var val := int(entry.get("value", 0)) & 0xFF
+    if addr >= 0 and bool(write_ram_u8.call(addr, val)):
+      applied += 1
+  return applied

@@ -174,6 +174,17 @@ static func _populate_from_manifest(challenge: ChallengeData, manifest_text: Str
   if raw_patches != null:
     challenge.rom_patches = _parse_rom_patches(raw_patches)
 
+  # Optional `initial-ram` address/value writes applied after loading state and before countdown.
+  var raw_init_ram: Variant = null
+  if root.has("initial-ram"):
+    raw_init_ram = root["initial-ram"]
+  elif root.has("start-ram"):
+    raw_init_ram = root["start-ram"]
+  elif root.get("rules") is Dictionary and (root["rules"] as Dictionary).has("initial-ram"):
+    raw_init_ram = (root["rules"] as Dictionary)["initial-ram"]
+  if raw_init_ram != null:
+    challenge.initial_ram_writes = _parse_initial_ram(raw_init_ram)
+
   # Optional `enabled-buttons` list (at root or under `rules`).
   # When omitted, Start and Select are disabled by default while gameplay buttons remain enabled.
   var raw_enabled: Variant = null
@@ -278,6 +289,61 @@ static func parse_duration_seconds(raw: String) -> float:
 
 
 const CHEER_EFFECTS := ["yay", "cheer", "fireworks", "confetti"]
+
+
+static func _parse_ram_number(raw: Variant) -> int:
+  if raw == null:
+    return -1
+  var s := str(raw).strip_edges().to_lower()
+  if s.is_empty():
+    return -1
+  if s.begins_with("$"):
+    s = "0x" + s.substr(1)
+  if s.begins_with("0x"):
+    var hex_str := s.substr(2)
+    if hex_str.is_valid_hex_number(false):
+      return hex_str.hex_to_int()
+    return -1
+  if s.is_valid_int():
+    return s.to_int()
+  return -1
+
+
+static func _append_ram_write_values(out: Array[Dictionary], base_addr: int, raw_val: Variant) -> void:
+  if base_addr < 0:
+    return
+  if raw_val is Array:
+    var offset := 0
+    for item in (raw_val as Array):
+      var v := _parse_ram_number(item)
+      if v >= 0:
+        out.append({ "address": base_addr + offset, "value": v & 0xFF })
+      offset += 1
+  else:
+    var v := _parse_ram_number(raw_val)
+    if v >= 0:
+      out.append({ "address": base_addr, "value": v & 0xFF })
+
+
+static func _parse_initial_ram(raw: Variant) -> Array[Dictionary]:
+  var out: Array[Dictionary] = []
+  if raw is Dictionary:
+    var map: Dictionary = raw
+    for k in map.keys():
+      var addr := _parse_ram_number(k)
+      _append_ram_write_values(out, addr, map[k])
+  elif raw is Array:
+    for item in (raw as Array):
+      if not (item is Dictionary):
+        continue
+      var d: Dictionary = item
+      var addr_raw: Variant = d.get("address", d.get("addr", null))
+      var addr := _parse_ram_number(addr_raw)
+      if d.has("values"):
+        _append_ram_write_values(out, addr, d["values"])
+      elif d.has("value"):
+        _append_ram_write_values(out, addr, d["value"])
+  return out
 
 
 static func _parse_rom_patches(raw: Variant) -> PackedStringArray:

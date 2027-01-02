@@ -91,6 +91,7 @@ public:
 
 	int get_ram_size();
 	int read_ram_u8(int64_t p_address);
+	bool write_ram_u8(int64_t p_address, int p_value);
 	PackedByteArray read_ram_bytes(int64_t p_address, int p_length);
 
 protected:
@@ -188,6 +189,7 @@ private:
 	void *load_symbol(const char *p_name);
 
 	bool handle_environment(unsigned p_cmd, void *p_data);
+	uint8_t *resolve_ram_ptr(int64_t p_address);
 	void handle_video_refresh(const void *p_data, unsigned p_width, unsigned p_height, size_t p_pitch);
 	void handle_audio_sample(int16_t p_left, int16_t p_right);
 	size_t handle_audio_sample_batch(const int16_t *p_data, size_t p_frames);

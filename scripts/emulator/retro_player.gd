@@ -3504,9 +3504,13 @@ func _begin_challenge_countdown() -> void:
     host.set_rewind_enabled(false, 0.0, 3)
 
   if _active_challenge != null and not _active_challenge.starting_state.is_empty():
-    load_state_bytes(_active_challenge.starting_state)
+    load_state_bytes(_active_challenge.starting_state, false)
   else:
     host.reset()
+    host.step_frame()
+    host.clear_audio_buffer()
+  _apply_challenge_initial_ram()
+  if _active_challenge != null and not _active_challenge.starting_state.is_empty():
     host.step_frame()
     host.clear_audio_buffer()
   host.clear_rewind_buffer()
@@ -3575,7 +3579,16 @@ func save_state_bytes() -> PackedByteArray:
   return data
 
 
-func load_state_bytes(data: PackedByteArray) -> bool:
+func _apply_challenge_initial_ram() -> void:
+  if _active_challenge == null or _active_challenge.initial_ram_writes.is_empty():
+    return
+  if not host.is_running() or not host.has_method("write_ram_u8"):
+    return
+  var count := _active_challenge.apply_initial_ram(Callable(host, "write_ram_u8"))
+  print("SpeedRunner | Applied %d initial RAM write(s) for '%s'" % [count, _active_challenge.name])
+
+
+func load_state_bytes(data: PackedByteArray, render_preview: bool = true) -> bool:
   if not host.is_running():
     _show_notice("Load a ROM before loading a save state")
     return false
@@ -3591,7 +3604,7 @@ func load_state_bytes(data: PackedByteArray) -> bool:
     push_error("SpeedRunner | load_state failed (%d): %s" % [err, host.get_last_error()])
     return false
   # Render one frame if paused so the restored screen is immediately visible.
-  if host.is_paused():
+  if render_preview and host.is_paused():
     host.step_frame()
     host.clear_audio_buffer()
   if _active_challenge == null and host.is_rewind_enabled():

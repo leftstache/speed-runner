@@ -513,6 +513,41 @@ func _run_rom_patcher_tests() -> Dictionary:
     and FileAccess.get_file_as_bytes(str(mat_z["path"])).get_string_from_ascii() == "AABB4567"
   )
 
+  # 5. initial-ram manifest parsing (map, list, multi-byte) & apply_initial_ram + LibretroHost.write_ram_u8
+  var mf_ram := FileAccess.open(ch_dir.path_join("manifest.yml"), FileAccess.WRITE)
+  mf_ram.store_string("name: RamMap\ncore: fceumm\nrom:\n  sha256: deadbeef\ninitial-ram:\n  $0756: 2\n  0x075A: $05\n  $0010: [0x11, 0x22]\n")
+  mf_ram.close()
+  var ch_ram_map := ChallengeLoader.load_challenge(ch_dir)
+  var fake_ram: Dictionary = {}
+  var writer := func(addr: int, val: int) -> bool:
+    fake_ram[addr] = val
+    return true
+  var written_map := ch_ram_map.apply_initial_ram(writer)
+  check.call("initial_ram_map_and_multibyte",
+    written_map == 4
+    and int(fake_ram.get(0x0756, -1)) == 2
+    and int(fake_ram.get(0x075A, -1)) == 5
+    and int(fake_ram.get(0x0010, -1)) == 0x11
+    and int(fake_ram.get(0x0011, -1)) == 0x22
+  )
+
+  var mf_ram_list := FileAccess.open(ch_dir.path_join("manifest.yml"), FileAccess.WRITE)
+  mf_ram_list.store_string("name: RamList\ncore: snes9x\nrom:\n  sha256: deadbeef\ninitial-ram:\n  - address: $7E0019\n    value: 3\n  - address: $7E0020\n    values: [1, 2]\n")
+  mf_ram_list.close()
+  var ch_ram_list := ChallengeLoader.load_challenge(ch_dir)
+  fake_ram.clear()
+  var written_list := ch_ram_list.apply_initial_ram(writer)
+  check.call("initial_ram_list_syntax",
+    written_list == 3
+    and int(fake_ram.get(0x7E0019, -1)) == 3
+    and int(fake_ram.get(0x7E0020, -1)) == 1
+    and int(fake_ram.get(0x7E0021, -1)) == 2
+  )
+
+  var probe_host := LibretroHost.new()
+  check.call("libretro_host_has_write_ram_u8", probe_host.has_method("write_ram_u8") and not probe_host.write_ram_u8(0, 1))
+  probe_host.free()
+
   RomLibrary._remove_dir_recursive(root_tmp)
   return {
     "passed": int(state["passed"]),

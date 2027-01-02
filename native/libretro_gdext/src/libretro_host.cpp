@@ -114,6 +114,7 @@ void LibretroHost::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_ram_size"), &LibretroHost::get_ram_size);
 	ClassDB::bind_method(D_METHOD("read_ram_u8", "address"), &LibretroHost::read_ram_u8);
+	ClassDB::bind_method(D_METHOD("write_ram_u8", "address", "value"), &LibretroHost::write_ram_u8);
 	ClassDB::bind_method(D_METHOD("read_ram_bytes", "address", "length"), &LibretroHost::read_ram_bytes);
 
 	ADD_SIGNAL(MethodInfo("frame_completed"));
@@ -765,19 +766,18 @@ int LibretroHost::get_ram_size() {
 	return static_cast<int>(api_.retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM));
 }
 
-int LibretroHost::read_ram_u8(int64_t p_address) {
+uint8_t *LibretroHost::resolve_ram_ptr(int64_t p_address) {
 	if (!game_loaded_ || p_address < 0) {
-		return -1;
+		return nullptr;
 	}
-	ScopedActiveInstance guard(this, s_active_instance);
 
-	const uint8_t *sys_ram = nullptr;
+	uint8_t *sys_ram = nullptr;
 	size_t sys_ram_size = 0;
 	if (api_.retro_get_memory_data && api_.retro_get_memory_size) {
 		sys_ram_size = api_.retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
-		sys_ram = static_cast<const uint8_t *>(api_.retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
+		sys_ram = static_cast<uint8_t *>(api_.retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
 		if (sys_ram && static_cast<size_t>(p_address) < sys_ram_size) {
-			return static_cast<int>(sys_ram[p_address]);
+			return sys_ram + p_address;
 		}
 	}
 
@@ -811,16 +811,38 @@ int LibretroHost::read_ram_u8(int64_t p_address) {
 			}
 			rel &= ~top;
 		}
-		const uint8_t *base = static_cast<const uint8_t *>(region.ptr) + region.offset;
-		return static_cast<int>(base[rel]);
+		uint8_t *base = static_cast<uint8_t *>(region.ptr) + region.offset;
+		return base + rel;
 	}
 
 	// Fallback for 24-bit SNES WRAM bank addresses ($7E0000-$7FFFFF) -> 128 KB WRAM.
 	if (sys_ram && sys_ram_size == 0x20000 && addr >= 0x7E0000 && addr < 0x800000) {
-		return static_cast<int>(sys_ram[addr - 0x7E0000]);
+		return sys_ram + (addr - 0x7E0000);
 	}
 
-	return -1;
+	return nullptr;
+}
+
+int LibretroHost::read_ram_u8(int64_t p_address) {
+	if (!game_loaded_ || p_address < 0) {
+		return -1;
+	}
+	ScopedActiveInstance guard(this, s_active_instance);
+	uint8_t *ptr = resolve_ram_ptr(p_address);
+	return ptr ? static_cast<int>(*ptr) : -1;
+}
+
+bool LibretroHost::write_ram_u8(int64_t p_address, int p_value) {
+	if (!game_loaded_ || p_address < 0) {
+		return false;
+	}
+	ScopedActiveInstance guard(this, s_active_instance);
+	uint8_t *ptr = resolve_ram_ptr(p_address);
+	if (!ptr) {
+		return false;
+	}
+	*ptr = static_cast<uint8_t>(p_value & 0xFF);
+	return true;
 }
 
 PackedByteArray LibretroHost::read_ram_bytes(int64_t p_address, int p_length) {
