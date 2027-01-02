@@ -86,6 +86,24 @@ static func is_button_bound(console_id: String, button_key: String, console_over
   return false
 
 
+static func get_unbound_buttons(
+    console_id: String,
+    required_keys: PackedStringArray,
+    console_overrides: Dictionary
+) -> Array[Dictionary]:
+  var unbound: Array[Dictionary] = []
+  var req_set: Dictionary = {}
+  for rk in required_keys:
+    var norm := rk.strip_edges().to_lower()
+    if not norm.is_empty():
+      req_set[norm] = true
+  for bdef in get_buttons_for_console(console_id):
+    var bkey := str(bdef["key"])
+    if req_set.has(bkey) and not is_button_bound(console_id, bkey, console_overrides):
+      unbound.append(bdef)
+  return unbound
+
+
 static func format_joy_button(button_index: int) -> String:
   match button_index:
     JOY_BUTTON_A:

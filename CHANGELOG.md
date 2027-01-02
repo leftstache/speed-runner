@@ -8,6 +8,7 @@ All notable user-facing changes to SpeedRunner are documented in this file.
 - **Start Opens Menu & Clickable Menu Button:** Physical `Start` now opens the in-game Menu (great for devices without a dedicated Home button like Steam Deck), emulated `Start` and `Select` are left unbound by default, and the play-screen Menu prompt is now a mouse-clickable **Menu** button.
 - **Select + Start Fast Restart:** Holding `Select` while pressing `Start` during gameplay triggers an immediate fast restart without opening the Menu.
 - **Per-Challenge `enabled-buttons`:** Challenge manifests can now declare `enabled-buttons` to restrict or allow specific buttons (with `start` and `select` disabled by default unless explicitly enabled).
+- **Unbound Buttons Warning & Quick Bind:** When a challenge enables buttons that are currently unbound (such as `Start` or `Select`), SpeedRunner alerts you and provides a **Controller Settings** quick-bind modal so you can bind them on the spot before playing.
 
 ## [1.2.0]
 

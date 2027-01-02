@@ -259,6 +259,21 @@ var _pending_initial_state: PackedByteArray = PackedByteArray()
 var _pending_launch_mode: String = ""
 var _pending_core_info: Dictionary = {}
 
+var _unbound_modal_backdrop: ColorRect = null
+var _unbound_modal_panel: PanelContainer = null
+var _unbound_modal_title: Label = null
+var _unbound_modal_message: Label = null
+var _unbound_modal_list: VBoxContainer = null
+var _unbound_modal_settings_btn: Button = null
+var _unbound_modal_play_btn: Button = null
+var _unbound_modal_back_btn: Button = null
+var _unbound_modal_hint: HBoxContainer = null
+var _unbound_button_defs: Array[Dictionary] = []
+var _unbound_in_bind_view: bool = false
+var _unbound_capturing_key: String = ""
+var _unbound_capture_ready_msec: int = 0
+var _unbound_launch_mode: String = ""
+
 const STUDIO_SPEED_PRESETS: Array[float] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0]
 const STUDIO_REWIND_MAX_SECONDS := 15.0
 const STUDIO_REWIND_INTERVAL_FRAMES := 3
@@ -314,6 +329,7 @@ func _ready() -> void:
   _build_archive_rom_picker()
   _build_studio_export_modal()
   _build_core_missing_modal()
+  _build_unbound_buttons_modal()
   _build_rewind_shader()
 
   if AppState.active_playlist != null and not AppState.active_playlist_challenges.is_empty():
@@ -370,7 +386,7 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-  if _core_modal_backdrop != null and _core_modal_backdrop.visible:
+  if (_core_modal_backdrop != null and _core_modal_backdrop.visible) or (_unbound_modal_backdrop != null and _unbound_modal_backdrop.visible):
     _set_controller_indicator_mask(0)
     return
   if _pause_showing:
@@ -490,6 +506,9 @@ func _input(event: InputEvent) -> void:
     if event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
       get_viewport().set_input_as_handled()
       _on_core_modal_back_pressed()
+    return
+  if _unbound_modal_backdrop != null and _unbound_modal_backdrop.visible:
+    _handle_unbound_modal_input(event)
     return
   if _pause_showing:
     if Time.get_ticks_msec() >= _pause_input_ready_msec:
@@ -1790,12 +1809,14 @@ func _execute_pending_launch() -> void:
   match launch_mode:
     "playlist_start", "challenge":
       _update_emulator_canvas_size()
-      _begin_challenge_countdown()
+      if not _check_and_prompt_unbound_buttons(launch_mode):
+        _begin_challenge_countdown()
     "playlist_advance":
       _update_emulator_canvas_size()
       _refresh_sidebar_metadata()
-      _playlist_transitioning = false
-      _begin_challenge_countdown()
+      if not _check_and_prompt_unbound_buttons(launch_mode):
+        _playlist_transitioning = false
+        _begin_challenge_countdown()
     "studio":
       if _creator_panel != null:
         open_studio_state_picker(true)
@@ -1943,6 +1964,301 @@ static func _format_download_bytes(byte_count: int) -> String:
   if byte_count >= 1024:
     return "%.0f KB" % (float(byte_count) / 1024.0)
   return "%d B" % byte_count
+
+
+func _build_unbound_buttons_modal() -> void:
+  _unbound_modal_backdrop = ColorRect.new()
+  _unbound_modal_backdrop.name = "UnboundButtonsModalBackdrop"
+  _unbound_modal_backdrop.color = Color(0.0, 0.0, 0.0, 0.78)
+  _unbound_modal_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+  _unbound_modal_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+  _unbound_modal_backdrop.visible = false
+  add_child(_unbound_modal_backdrop)
+
+  var center := CenterContainer.new()
+  center.set_anchors_preset(Control.PRESET_FULL_RECT)
+  _unbound_modal_backdrop.add_child(center)
+
+  _unbound_modal_panel = PanelContainer.new()
+  _unbound_modal_panel.name = "UnboundButtonsPanel"
+  _unbound_modal_panel.custom_minimum_size = Vector2(580, 0)
+  var style := StyleBoxFlat.new()
+  style.bg_color = Color("#181b26")
+  style.border_color = Color("#f6c945")
+  style.set_border_width_all(3)
+  style.set_corner_radius_all(10)
+  style.set_content_margin_all(24)
+  _unbound_modal_panel.add_theme_stylebox_override("panel", style)
+  center.add_child(_unbound_modal_panel)
+
+  var vbox := VBoxContainer.new()
+  vbox.add_theme_constant_override("separation", 14)
+  _unbound_modal_panel.add_child(vbox)
+
+  _unbound_modal_title = Label.new()
+  _unbound_modal_title.name = "UnboundButtonsTitle"
+  _unbound_modal_title.text = AppState.t("player.unbound_buttons_title")
+  _unbound_modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+  _unbound_modal_title.add_theme_font_size_override("font_size", 26)
+  _unbound_modal_title.add_theme_color_override("font_color", Color("#ffd166"))
+  vbox.add_child(_unbound_modal_title)
+
+  _unbound_modal_message = Label.new()
+  _unbound_modal_message.name = "UnboundButtonsMessage"
+  _unbound_modal_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+  _unbound_modal_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+  _unbound_modal_message.add_theme_font_size_override("font_size", 15)
+  _unbound_modal_message.modulate = Color(0.86, 0.90, 0.96)
+  vbox.add_child(_unbound_modal_message)
+
+  _unbound_modal_list = VBoxContainer.new()
+  _unbound_modal_list.name = "UnboundButtonsList"
+  _unbound_modal_list.add_theme_constant_override("separation", 8)
+  _unbound_modal_list.visible = false
+  vbox.add_child(_unbound_modal_list)
+
+  var actions := HBoxContainer.new()
+  actions.alignment = BoxContainer.ALIGNMENT_CENTER
+  actions.add_theme_constant_override("separation", 12)
+  vbox.add_child(actions)
+
+  _unbound_modal_settings_btn = Button.new()
+  _unbound_modal_settings_btn.name = "UnboundControllerSettingsButton"
+  _unbound_modal_settings_btn.text = AppState.t("player.controller_settings")
+  _unbound_modal_settings_btn.custom_minimum_size = Vector2(190, 40)
+  _unbound_modal_settings_btn.focus_mode = Control.FOCUS_ALL
+  _unbound_modal_settings_btn.focus_entered.connect(_on_overlay_button_focused)
+  _unbound_modal_settings_btn.pressed.connect(_on_unbound_open_bind_view_pressed)
+  actions.add_child(_unbound_modal_settings_btn)
+
+  _unbound_modal_play_btn = Button.new()
+  _unbound_modal_play_btn.name = "UnboundContinueButton"
+  _unbound_modal_play_btn.text = AppState.t("player.continue_anyway")
+  _unbound_modal_play_btn.custom_minimum_size = Vector2(160, 40)
+  _unbound_modal_play_btn.focus_mode = Control.FOCUS_ALL
+  _unbound_modal_play_btn.focus_entered.connect(_on_overlay_button_focused)
+  _unbound_modal_play_btn.pressed.connect(_on_unbound_continue_pressed)
+  actions.add_child(_unbound_modal_play_btn)
+
+  _unbound_modal_back_btn = Button.new()
+  _unbound_modal_back_btn.name = "UnboundBackButton"
+  _unbound_modal_back_btn.text = AppState.t("common.back")
+  _unbound_modal_back_btn.custom_minimum_size = Vector2(110, 40)
+  _unbound_modal_back_btn.focus_mode = Control.FOCUS_ALL
+  _unbound_modal_back_btn.focus_entered.connect(_on_overlay_button_focused)
+  _unbound_modal_back_btn.pressed.connect(_on_unbound_back_pressed)
+  actions.add_child(_unbound_modal_back_btn)
+
+  _unbound_modal_hint = ButtonIcon.build_prompt_row(
+    ["@a", AppState.t("common.select"), "·", "@b", AppState.t("common.back")],
+    17.0,
+    12,
+    Color(0.60, 0.66, 0.78),
+    BoxContainer.ALIGNMENT_CENTER
+  )
+  _unbound_modal_hint.name = "UnboundControlsHint"
+  vbox.add_child(_unbound_modal_hint)
+
+
+func _check_and_prompt_unbound_buttons(launch_mode: String) -> bool:
+  if _active_challenge == null:
+    return false
+  _active_button_overrides = AppState.storage.get_console_button_mappings(_active_console_id)
+  var unbound := InputBindings.get_unbound_buttons(
+    _active_console_id,
+    _active_challenge.get_effective_enabled_buttons(),
+    _active_button_overrides
+  )
+  if unbound.is_empty():
+    return false
+
+  _unbound_launch_mode = launch_mode
+  _unbound_button_defs = unbound
+  _unbound_in_bind_view = false
+  _unbound_capturing_key = ""
+
+  if _countdown_overlay != null:
+    _countdown_overlay.visible = false
+  host.clear_inputs()
+  host.set_paused(true)
+  audio_player.stream_paused = true
+
+  _refresh_unbound_modal_view()
+  _unbound_modal_backdrop.visible = true
+  _suppress_overlay_focus_sfx = true
+  _unbound_modal_settings_btn.call_deferred("grab_focus")
+  call_deferred("_clear_overlay_focus_sfx_suppress")
+  return true
+
+
+func _get_console_display_name(console_id: String) -> String:
+  match console_id:
+    InputBindings.CONSOLE_SNES:
+      return AppState.t("settings.console_snes")
+    InputBindings.CONSOLE_GB:
+      return AppState.t("settings.console_gb")
+    _:
+      return AppState.t("settings.console_nes")
+
+
+func _refresh_unbound_modal_view(focus_target_key: String = "") -> void:
+  _active_button_overrides = AppState.storage.get_console_button_mappings(_active_console_id)
+  var console_label := _get_console_display_name(_active_console_id)
+
+  if not _unbound_in_bind_view:
+    var names: PackedStringArray = []
+    for bdef in _unbound_button_defs:
+      names.append(str(bdef["label"]))
+    _unbound_modal_title.text = AppState.t("player.unbound_buttons_title")
+    _unbound_modal_message.text = AppState.t("player.unbound_buttons_body", [console_label, ", ".join(names)])
+    _unbound_modal_list.visible = false
+    _unbound_modal_settings_btn.visible = true
+    _unbound_modal_play_btn.text = AppState.t("player.continue_anyway")
+    return
+
+  _unbound_modal_title.text = AppState.t("player.controller_settings")
+  _unbound_modal_message.text = AppState.t("player.unbound_bind_hint", [console_label])
+  _unbound_modal_settings_btn.visible = false
+  _unbound_modal_list.visible = true
+
+  for child in _unbound_modal_list.get_children():
+    _unbound_modal_list.remove_child(child)
+    child.queue_free()
+
+  var remaining_unbound := 0
+  var first_unbound_btn: Button = null
+  var matched_focus_btn: Button = null
+
+  for bdef in _unbound_button_defs:
+    var bkey := str(bdef["key"])
+    var ov: Variant = _active_button_overrides.get(bkey, {})
+    var ov_dict: Dictionary = ov if ov is Dictionary else {}
+    var is_bound := InputBindings.is_button_bound(_active_console_id, bkey, _active_button_overrides)
+    if not is_bound:
+      remaining_unbound += 1
+
+    var card := PanelContainer.new()
+    var cstyle := StyleBoxFlat.new()
+    cstyle.bg_color = Color("#1e2334")
+    cstyle.border_color = Color("#4ce07a") if is_bound else Color("#f6c945")
+    cstyle.set_border_width_all(1)
+    cstyle.set_corner_radius_all(6)
+    cstyle.content_margin_left = 12
+    cstyle.content_margin_right = 12
+    cstyle.content_margin_top = 8
+    cstyle.content_margin_bottom = 8
+    card.add_theme_stylebox_override("panel", cstyle)
+    _unbound_modal_list.add_child(card)
+
+    var row := HBoxContainer.new()
+    row.add_theme_constant_override("separation", 12)
+    card.add_child(row)
+
+    var name_lbl := Label.new()
+    name_lbl.text = str(bdef["label"])
+    name_lbl.custom_minimum_size = Vector2(90, 0)
+    name_lbl.add_theme_font_size_override("font_size", 15)
+    name_lbl.add_theme_color_override("font_color", Color("#f2f5ff"))
+    row.add_child(name_lbl)
+
+    var desc_lbl := Label.new()
+    desc_lbl.text = InputBindings.describe_binding(bdef, ov_dict, AppState.t("settings.unbound"))
+    desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    desc_lbl.add_theme_font_size_override("font_size", 13)
+    desc_lbl.modulate = Color(0.65, 0.94, 0.78) if is_bound else Color(1.0, 0.85, 0.45)
+    row.add_child(desc_lbl)
+
+    var bind_btn := Button.new()
+    bind_btn.name = "QuickBindBtn_" + bkey
+    bind_btn.custom_minimum_size = Vector2(150, 34)
+    bind_btn.focus_mode = Control.FOCUS_ALL
+    bind_btn.focus_entered.connect(_on_overlay_button_focused)
+    bind_btn.text = AppState.t("settings.press_any_button") if _unbound_capturing_key == bkey else AppState.t("player.bind_button")
+    var captured_key := bkey
+    bind_btn.pressed.connect(func() -> void: _start_unbound_capture(captured_key, bind_btn))
+    row.add_child(bind_btn)
+
+    if not is_bound and first_unbound_btn == null:
+      first_unbound_btn = bind_btn
+    if not focus_target_key.is_empty() and focus_target_key == bkey:
+      matched_focus_btn = bind_btn
+
+  _unbound_modal_play_btn.text = AppState.t("common.play") if remaining_unbound == 0 else AppState.t("player.continue_anyway")
+
+  _suppress_overlay_focus_sfx = true
+  if matched_focus_btn != null:
+    matched_focus_btn.call_deferred("grab_focus")
+  elif first_unbound_btn != null:
+    first_unbound_btn.call_deferred("grab_focus")
+  else:
+    _unbound_modal_play_btn.call_deferred("grab_focus")
+  call_deferred("_clear_overlay_focus_sfx_suppress")
+
+
+func _on_unbound_open_bind_view_pressed() -> void:
+  if not mute_button.button_pressed:
+    AppState.play_ui_sfx("confirm")
+  _unbound_in_bind_view = true
+  _unbound_capturing_key = ""
+  _refresh_unbound_modal_view()
+
+
+func _start_unbound_capture(button_key: String, btn: Button) -> void:
+  if not mute_button.button_pressed:
+    AppState.play_ui_sfx("move")
+  _unbound_capturing_key = button_key
+  _unbound_capture_ready_msec = Time.get_ticks_msec() + 140
+  if is_instance_valid(btn):
+    btn.text = AppState.t("settings.press_any_button")
+
+
+func _handle_unbound_modal_input(event: InputEvent) -> void:
+  if not _unbound_capturing_key.is_empty():
+    if Time.get_ticks_msec() < _unbound_capture_ready_msec:
+      return
+    if event is InputEventKey and event.pressed and not event.echo:
+      get_viewport().set_input_as_handled()
+      var prev_key := _unbound_capturing_key
+      _unbound_capturing_key = ""
+      if event.keycode != KEY_ESCAPE and int(event.keycode) > 0:
+        if not mute_button.button_pressed:
+          AppState.play_ui_sfx("confirm")
+        AppState.storage.set_console_button_binding(_active_console_id, prev_key, "key", int(event.keycode))
+      _refresh_unbound_modal_view()
+      return
+    if event is InputEventJoypadButton and event.pressed:
+      get_viewport().set_input_as_handled()
+      var prev_key := _unbound_capturing_key
+      _unbound_capturing_key = ""
+      if not mute_button.button_pressed:
+        AppState.play_ui_sfx("confirm")
+      AppState.storage.set_console_button_binding(_active_console_id, prev_key, "joy", int(event.button_index))
+      _refresh_unbound_modal_view()
+      return
+    return
+
+  if event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
+    get_viewport().set_input_as_handled()
+    _on_unbound_back_pressed()
+
+
+func _on_unbound_continue_pressed() -> void:
+  if not mute_button.button_pressed:
+    AppState.play_ui_sfx("confirm")
+  _unbound_capturing_key = ""
+  _unbound_modal_backdrop.visible = false
+  _release_gui_focus()
+  _active_button_overrides = AppState.storage.get_console_button_mappings(_active_console_id)
+  if _unbound_launch_mode == "playlist_advance":
+    _playlist_transitioning = false
+  _begin_challenge_countdown()
+
+
+func _on_unbound_back_pressed() -> void:
+  _unbound_capturing_key = ""
+  _unbound_modal_backdrop.visible = false
+  _playlist_transitioning = false
+  _on_back_pressed()
 
 
 static func _is_menu_button_event(event: InputEvent) -> bool:

@@ -323,6 +323,15 @@ func _run_settings_and_bindings_tests() -> Dictionary:
     and (custom_mask & (1 << LibretroHost.BUTTON_START)) != 0
     and (custom_mask & (1 << LibretroHost.BUTTON_B)) == 0
   )
+  var unbound_def := InputBindings.get_unbound_buttons("nes", ch_def.get_effective_enabled_buttons(), {})
+  var unbound_custom := InputBindings.get_unbound_buttons("nes", ch_custom.get_effective_enabled_buttons(), {})
+  var unbound_after_bind := InputBindings.get_unbound_buttons("nes", ch_custom.get_effective_enabled_buttons(), { "start": { "joy": JOY_BUTTON_LEFT_SHOULDER } })
+  check.call("unbound_buttons_detection",
+    unbound_def.is_empty()
+    and unbound_custom.size() == 1
+    and str(unbound_custom[0]["key"]) == "start"
+    and unbound_after_bind.is_empty()
+  )
   DirAccess.remove_absolute(ch_dir.path_join("manifest.yml"))
   DirAccess.remove_absolute(ch_dir)
 
