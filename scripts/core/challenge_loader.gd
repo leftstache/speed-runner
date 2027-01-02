@@ -161,6 +161,20 @@ static func _populate_from_manifest(challenge: ChallengeData, manifest_text: Str
   if challenge.core.is_empty():
     challenge.core = _infer_default_core(challenge.rom_description)
 
+  # Optional `enabled-buttons` list (at root or under `rules`).
+  # When omitted, Start and Select are disabled by default while gameplay buttons remain enabled.
+  var raw_enabled: Variant = null
+  var has_enabled := false
+  if root.has("enabled-buttons"):
+    raw_enabled = root["enabled-buttons"]
+    has_enabled = true
+  elif root.get("rules") is Dictionary and (root["rules"] as Dictionary).has("enabled-buttons"):
+    raw_enabled = (root["rules"] as Dictionary)["enabled-buttons"]
+    has_enabled = true
+  if has_enabled:
+    challenge.enabled_buttons_defined = true
+    challenge.enabled_buttons = _parse_enabled_buttons(raw_enabled)
+
   var rules_dict: Variant = root.get("rules", {})
   if rules_dict is Dictionary:
     if rules_dict.has("time-limit") and rules_dict["time-limit"] != null:
@@ -251,6 +265,27 @@ static func parse_duration_seconds(raw: String) -> float:
 
 
 const CHEER_EFFECTS := ["yay", "cheer", "fireworks", "confetti"]
+
+
+static func _parse_enabled_buttons(raw: Variant) -> PackedStringArray:
+  var result: PackedStringArray = PackedStringArray()
+  var items: Array = []
+  if raw is Array:
+    items = raw
+  elif raw is PackedStringArray:
+    for s in raw:
+      items.append(s)
+  elif raw != null:
+    var txt := str(raw).strip_edges()
+    if txt.begins_with("[") and txt.ends_with("]"):
+      txt = txt.substr(1, txt.length() - 2)
+    for part in txt.split(",", false):
+      items.append(part)
+  for item in items:
+    var norm := ChallengeData.normalize_button_key(str(item))
+    if not norm.is_empty() and not result.has(norm):
+      result.append(norm)
+  return result
 
 
 static func _parse_int_value(raw: Variant, default_val: int) -> int:

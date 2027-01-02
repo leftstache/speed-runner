@@ -426,7 +426,9 @@ func _process(delta: float) -> void:
 
 func _read_current_input_mask() -> int:
   var mask := InputBindings.read_console_mask(_active_console_id, _active_button_overrides)
-  if _active_challenge == null:
+  if _active_challenge != null:
+    mask &= _active_challenge.get_enabled_button_mask()
+  else:
     # In Create Challenge Studio, allow physical Start/Select to pass title screens even when unbound for gameplay.
     if not InputBindings.is_button_bound(_active_console_id, "start", _active_button_overrides) and Input.is_action_pressed("pad_start"):
       mask |= (1 << LibretroHost.BUTTON_START)

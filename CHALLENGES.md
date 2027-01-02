@@ -19,6 +19,11 @@ rom:
   description: <details>   # typically the rom file name
   sha256: "..."  # the sha256 sum of the rom. This is used to determine if players have the exact rom required to play the challenge
 
+# Optional: restrict or enable which emulated buttons work during this challenge.
+# When omitted, Start and Select are disabled by default and all other buttons are enabled.
+# Valid names: a, b, x, y, l, r, start, select, up, down, left, right
+enabled-buttons: [a, b, left, right, up, down]
+
 rules:
   win-state:
     - name: <Description of the win-state>

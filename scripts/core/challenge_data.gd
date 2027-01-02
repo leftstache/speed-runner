@@ -2,6 +2,10 @@ class_name ChallengeData
 extends RefCounted
 
 
+const DEFAULT_ENABLED_BUTTONS: PackedStringArray = [
+  "up", "down", "left", "right", "a", "b", "x", "y", "l", "r",
+]
+
 var id: String = ""
 var file_path: String = ""
 var name: String = ""
@@ -10,6 +14,8 @@ var core: String = ""
 
 var rom_description: String = ""
 var rom_sha256: String = ""
+var enabled_buttons_defined: bool = false
+var enabled_buttons: PackedStringArray = PackedStringArray()
 
 var time_limit_seconds: float = -1.0
 var gold_time_seconds: float = -1.0
@@ -92,3 +98,76 @@ func get_max_rewind_seconds() -> float:
     if str(rule.get("effect", "fail")) == "rewind":
       max_sec = maxf(max_sec, float(rule.get("rewind_seconds", 0.0)))
   return max_sec
+
+
+static func normalize_button_key(raw: String) -> String:
+  var clean := raw.strip_edges().to_lower().replace("-", "_").replace(" ", "_")
+  match clean:
+    "up", "dpad_up", "u":
+      return "up"
+    "down", "dpad_down", "d":
+      return "down"
+    "left", "dpad_left":
+      return "left"
+    "right", "dpad_right":
+      return "right"
+    "a", "b", "x", "y", "start", "select":
+      return clean
+    "l", "lb", "l1":
+      return "l"
+    "r", "rb", "r1":
+      return "r"
+    _:
+      return ""
+
+
+static func button_key_to_libretro(button_key: String) -> int:
+  match normalize_button_key(button_key):
+    "up":
+      return LibretroHost.BUTTON_UP
+    "down":
+      return LibretroHost.BUTTON_DOWN
+    "left":
+      return LibretroHost.BUTTON_LEFT
+    "right":
+      return LibretroHost.BUTTON_RIGHT
+    "a":
+      return LibretroHost.BUTTON_A
+    "b":
+      return LibretroHost.BUTTON_B
+    "x":
+      return LibretroHost.BUTTON_X
+    "y":
+      return LibretroHost.BUTTON_Y
+    "l":
+      return LibretroHost.BUTTON_L
+    "r":
+      return LibretroHost.BUTTON_R
+    "start":
+      return LibretroHost.BUTTON_START
+    "select":
+      return LibretroHost.BUTTON_SELECT
+    _:
+      return -1
+
+
+func get_effective_enabled_buttons() -> PackedStringArray:
+  if enabled_buttons_defined:
+    return enabled_buttons
+  return DEFAULT_ENABLED_BUTTONS
+
+
+func is_button_enabled(button_key: String) -> bool:
+  var norm := normalize_button_key(button_key)
+  if norm.is_empty():
+    return false
+  return get_effective_enabled_buttons().has(norm)
+
+
+func get_enabled_button_mask() -> int:
+  var mask := 0
+  for key in get_effective_enabled_buttons():
+    var btn_id := button_key_to_libretro(key)
+    if btn_id >= 0:
+      mask |= (1 << btn_id)
+  return mask

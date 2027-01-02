@@ -290,6 +290,42 @@ func _run_settings_and_bindings_tests() -> Dictionary:
   check.call("core_is_known_false", not CoreDownloader.is_known_core("totally_unknown_core"))
   check.call("core_info_system", str(CoreDownloader.get_core_info("gambatte").get("system", "")) == "GB / GBC")
 
+  # MiniYamlParser inline lists & ChallengeData enabled-buttons
+  var parsed_inline: Variant = MiniYamlParser.parse("enabled-buttons: [a, b, start, left, right, up, down]\nempty: []\n")
+  check.call("yaml_inline_list", parsed_inline is Dictionary and (parsed_inline["enabled-buttons"] as Array).size() == 7 and (parsed_inline["empty"] as Array).is_empty())
+
+  var ch_dir := "/tmp/sr_ci_enabled_btns_%d.challenge" % Time.get_ticks_msec()
+  DirAccess.make_dir_recursive_absolute(ch_dir)
+  var f_def := FileAccess.open(ch_dir.path_join("manifest.yml"), FileAccess.WRITE)
+  f_def.store_string("name: Default Buttons\ncore: fceumm\nrom:\n  sha256: deadbeef\n")
+  f_def.close()
+  var ch_def := ChallengeLoader.load_challenge(ch_dir)
+  var def_mask := ch_def.get_enabled_button_mask()
+  check.call("enabled_btns_default_blocks_start_select",
+    not ch_def.is_button_enabled("start")
+    and not ch_def.is_button_enabled("select")
+    and ch_def.is_button_enabled("a")
+    and (def_mask & (1 << LibretroHost.BUTTON_START)) == 0
+    and (def_mask & (1 << LibretroHost.BUTTON_SELECT)) == 0
+    and (def_mask & (1 << LibretroHost.BUTTON_A)) != 0
+  )
+
+  var f_custom := FileAccess.open(ch_dir.path_join("manifest.yml"), FileAccess.WRITE)
+  f_custom.store_string("name: Custom Buttons\ncore: fceumm\nenabled-buttons: [a, start, left, right]\nrom:\n  sha256: deadbeef\n")
+  f_custom.close()
+  var ch_custom := ChallengeLoader.load_challenge(ch_dir)
+  var custom_mask := ch_custom.get_enabled_button_mask()
+  check.call("enabled_btns_custom_allows_start_blocks_b",
+    ch_custom.is_button_enabled("start")
+    and ch_custom.is_button_enabled("a")
+    and not ch_custom.is_button_enabled("b")
+    and not ch_custom.is_button_enabled("select")
+    and (custom_mask & (1 << LibretroHost.BUTTON_START)) != 0
+    and (custom_mask & (1 << LibretroHost.BUTTON_B)) == 0
+  )
+  DirAccess.remove_absolute(ch_dir.path_join("manifest.yml"))
+  DirAccess.remove_absolute(ch_dir)
+
   return {
     "passed": int(state["passed"]),
     "failed": (state["failures"] as Array).size(),
