@@ -11,6 +11,7 @@ All notable user-facing changes to SpeedRunner are documented in this file.
 - **Unbound Buttons Warning & Quick Bind:** When a challenge enables buttons that are currently unbound (such as `Start` or `Select`), SpeedRunner alerts you and provides a **Controller Settings** quick-bind modal so you can bind them on the spot before playing.
 - **Controller Navigation in Settings:** Added automatic initial focus, `L`/`R` tab switching, focus rings, auto-scrolling, and preserved focus across rebuilds so the entire Settings screen works smoothly with a gamepad.
 - **Linux AppImage Icon & Steam Deck Integration:** Fixed AppImage `.DirIcon` (256×256 PNG), embedded desktop/hicolor icons, explicit runtime window icon (`DisplayServer.set_icon`), and automatic user icon/desktop registration in `AppRun` so icons display properly in KDE Plasma and Steam Deck.
+- **Clearer Collection Download Label:** Renamed the **Clone Repo** button to **Download** in the Challenge Collections dialog.
 
 ## [1.2.0]
 
