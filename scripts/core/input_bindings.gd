@@ -14,8 +14,8 @@ const NES_BUTTONS := [
   { "key": "down", "label": "D-Pad Down", "libretro": LibretroHost.BUTTON_DOWN, "default_actions": ["pad_down"], "default_joy": [JOY_BUTTON_DPAD_DOWN], "default_keys": [KEY_DOWN] },
   { "key": "left", "label": "D-Pad Left", "libretro": LibretroHost.BUTTON_LEFT, "default_actions": ["pad_left"], "default_joy": [JOY_BUTTON_DPAD_LEFT], "default_keys": [KEY_LEFT] },
   { "key": "right", "label": "D-Pad Right", "libretro": LibretroHost.BUTTON_RIGHT, "default_actions": ["pad_right"], "default_joy": [JOY_BUTTON_DPAD_RIGHT], "default_keys": [KEY_RIGHT] },
-  { "key": "select", "label": "Select", "libretro": LibretroHost.BUTTON_SELECT, "default_actions": ["pad_select"], "default_joy": [JOY_BUTTON_BACK], "default_keys": [KEY_SHIFT] },
-  { "key": "start", "label": "Start", "libretro": LibretroHost.BUTTON_START, "default_actions": ["pad_start"], "default_joy": [JOY_BUTTON_START], "default_keys": [KEY_ENTER] },
+  { "key": "select", "label": "Select", "libretro": LibretroHost.BUTTON_SELECT, "default_actions": [], "default_joy": [], "default_keys": [] },
+  { "key": "start", "label": "Start", "libretro": LibretroHost.BUTTON_START, "default_actions": [], "default_joy": [], "default_keys": [] },
   { "key": "b", "label": "B", "libretro": LibretroHost.BUTTON_B, "default_actions": ["pad_x", "pad_y"], "default_joy": [JOY_BUTTON_X, JOY_BUTTON_Y], "default_keys": [KEY_S, KEY_A] },
   { "key": "a", "label": "A", "libretro": LibretroHost.BUTTON_A, "default_actions": ["pad_a", "pad_b"], "default_joy": [JOY_BUTTON_A, JOY_BUTTON_B], "default_keys": [KEY_X, KEY_Z] },
 ]
@@ -25,8 +25,8 @@ const SNES_BUTTONS := [
   { "key": "down", "label": "D-Pad Down", "libretro": LibretroHost.BUTTON_DOWN, "default_actions": ["pad_down"], "default_joy": [JOY_BUTTON_DPAD_DOWN], "default_keys": [KEY_DOWN] },
   { "key": "left", "label": "D-Pad Left", "libretro": LibretroHost.BUTTON_LEFT, "default_actions": ["pad_left"], "default_joy": [JOY_BUTTON_DPAD_LEFT], "default_keys": [KEY_LEFT] },
   { "key": "right", "label": "D-Pad Right", "libretro": LibretroHost.BUTTON_RIGHT, "default_actions": ["pad_right"], "default_joy": [JOY_BUTTON_DPAD_RIGHT], "default_keys": [KEY_RIGHT] },
-  { "key": "select", "label": "Select", "libretro": LibretroHost.BUTTON_SELECT, "default_actions": ["pad_select"], "default_joy": [JOY_BUTTON_BACK], "default_keys": [KEY_SHIFT] },
-  { "key": "start", "label": "Start", "libretro": LibretroHost.BUTTON_START, "default_actions": ["pad_start"], "default_joy": [JOY_BUTTON_START], "default_keys": [KEY_ENTER] },
+  { "key": "select", "label": "Select", "libretro": LibretroHost.BUTTON_SELECT, "default_actions": [], "default_joy": [], "default_keys": [] },
+  { "key": "start", "label": "Start", "libretro": LibretroHost.BUTTON_START, "default_actions": [], "default_joy": [], "default_keys": [] },
   { "key": "b", "label": "B", "libretro": LibretroHost.BUTTON_B, "default_actions": ["pad_a"], "default_joy": [JOY_BUTTON_A], "default_keys": [KEY_X] },
   { "key": "a", "label": "A", "libretro": LibretroHost.BUTTON_A, "default_actions": ["pad_b"], "default_joy": [JOY_BUTTON_B], "default_keys": [KEY_Z] },
   { "key": "y", "label": "Y", "libretro": LibretroHost.BUTTON_Y, "default_actions": ["pad_x"], "default_joy": [JOY_BUTTON_X], "default_keys": [KEY_S] },
@@ -40,8 +40,8 @@ const GB_BUTTONS := [
   { "key": "down", "label": "D-Pad Down", "libretro": LibretroHost.BUTTON_DOWN, "default_actions": ["pad_down"], "default_joy": [JOY_BUTTON_DPAD_DOWN], "default_keys": [KEY_DOWN] },
   { "key": "left", "label": "D-Pad Left", "libretro": LibretroHost.BUTTON_LEFT, "default_actions": ["pad_left"], "default_joy": [JOY_BUTTON_DPAD_LEFT], "default_keys": [KEY_LEFT] },
   { "key": "right", "label": "D-Pad Right", "libretro": LibretroHost.BUTTON_RIGHT, "default_actions": ["pad_right"], "default_joy": [JOY_BUTTON_DPAD_RIGHT], "default_keys": [KEY_RIGHT] },
-  { "key": "select", "label": "Select", "libretro": LibretroHost.BUTTON_SELECT, "default_actions": ["pad_select"], "default_joy": [JOY_BUTTON_BACK], "default_keys": [KEY_SHIFT] },
-  { "key": "start", "label": "Start", "libretro": LibretroHost.BUTTON_START, "default_actions": ["pad_start"], "default_joy": [JOY_BUTTON_START], "default_keys": [KEY_ENTER] },
+  { "key": "select", "label": "Select", "libretro": LibretroHost.BUTTON_SELECT, "default_actions": [], "default_joy": [], "default_keys": [] },
+  { "key": "start", "label": "Start", "libretro": LibretroHost.BUTTON_START, "default_actions": [], "default_joy": [], "default_keys": [] },
   { "key": "b", "label": "B", "libretro": LibretroHost.BUTTON_B, "default_actions": ["pad_x", "pad_y"], "default_joy": [JOY_BUTTON_X, JOY_BUTTON_Y], "default_keys": [KEY_S, KEY_A] },
   { "key": "a", "label": "A", "libretro": LibretroHost.BUTTON_A, "default_actions": ["pad_a", "pad_b"], "default_joy": [JOY_BUTTON_A, JOY_BUTTON_B], "default_keys": [KEY_X, KEY_Z] },
 ]
@@ -55,6 +55,35 @@ static func get_buttons_for_console(console_id: String) -> Array:
       return GB_BUTTONS
     _:
       return NES_BUTTONS
+
+
+static func get_button_def(console_id: String, button_key: String) -> Dictionary:
+  var clean_key := button_key.strip_edges().to_lower()
+  for bdef in get_buttons_for_console(console_id):
+    if str(bdef["key"]) == clean_key:
+      return bdef
+  return {}
+
+
+static func is_button_bound(console_id: String, button_key: String, console_overrides: Dictionary) -> bool:
+  var bdef := get_button_def(console_id, button_key)
+  if bdef.is_empty():
+    return false
+  var clean_key := str(bdef["key"])
+  var ov: Variant = console_overrides.get(clean_key, null)
+  if ov is Dictionary:
+    var ov_dict: Dictionary = ov
+    if ov_dict.has("joy") and int(ov_dict["joy"]) >= 0:
+      return true
+    if ov_dict.has("key") and int(ov_dict["key"]) > 0:
+      return true
+  if not (bdef["default_joy"] as Array).is_empty():
+    return true
+  if not (bdef["default_keys"] as Array).is_empty():
+    return true
+  if not (bdef["default_actions"] as Array).is_empty():
+    return true
+  return false
 
 
 static func format_joy_button(button_index: int) -> String:
@@ -99,7 +128,7 @@ static func format_keycode(keycode: int) -> String:
   return OS.get_keycode_string(keycode)
 
 
-static func describe_binding(button_def: Dictionary, override_entry: Dictionary) -> String:
+static func describe_binding(button_def: Dictionary, override_entry: Dictionary, unbound_label: String = "Unbound") -> String:
   var joy_str := ""
   if override_entry.has("joy"):
     joy_str = format_joy_button(int(override_entry["joy"]))
@@ -109,6 +138,8 @@ static func describe_binding(button_def: Dictionary, override_entry: Dictionary)
     for jb in def_joys:
       jnames.append(format_joy_button(int(jb)))
     joy_str = " / ".join(jnames)
+  if joy_str.is_empty():
+    joy_str = unbound_label
 
   var key_str := ""
   if override_entry.has("key"):
@@ -119,6 +150,8 @@ static func describe_binding(button_def: Dictionary, override_entry: Dictionary)
     for kc in def_keys:
       knames.append(format_keycode(int(kc)))
     key_str = " / ".join(knames)
+  if key_str.is_empty():
+    key_str = unbound_label
 
   return "Pad: %s   ·   Key: %s" % [joy_str, key_str]
 

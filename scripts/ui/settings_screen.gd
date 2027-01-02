@@ -68,9 +68,6 @@ func _input(event: InputEvent) -> void:
   if event is InputEventJoypadButton and event.pressed:
     get_viewport().set_input_as_handled()
     var jb: int = int(event.button_index)
-    if jb == JOY_BUTTON_GUIDE:
-      _cancel_capture()
-      return
     AppState.play_ui_sfx("confirm")
     AppState.storage.set_console_button_binding(_selected_console, _capturing_button_key, "joy", jb)
     _finish_capture()
@@ -407,7 +404,7 @@ func _rebuild_bindings_list() -> void:
 
     var desc_lbl := Label.new()
     desc_lbl.name = "BindingDesc_" + bkey
-    desc_lbl.text = InputBindings.describe_binding(bdef, ov_dict)
+    desc_lbl.text = InputBindings.describe_binding(bdef, ov_dict, AppState.t("settings.unbound"))
     desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     desc_lbl.add_theme_font_size_override("font_size", 13)
     desc_lbl.modulate = Color(0.65, 0.90, 0.85) if is_custom else Color(0.74, 0.80, 0.90)

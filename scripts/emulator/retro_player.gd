@@ -425,7 +425,14 @@ func _process(delta: float) -> void:
 
 
 func _read_current_input_mask() -> int:
-  return InputBindings.read_console_mask(_active_console_id, _active_button_overrides)
+  var mask := InputBindings.read_console_mask(_active_console_id, _active_button_overrides)
+  if _active_challenge == null:
+    # In Create Challenge Studio, allow physical Start/Select to pass title screens even when unbound for gameplay.
+    if not InputBindings.is_button_bound(_active_console_id, "start", _active_button_overrides) and Input.is_action_pressed("pad_start"):
+      mask |= (1 << LibretroHost.BUTTON_START)
+    if not InputBindings.is_button_bound(_active_console_id, "select", _active_button_overrides) and Input.is_action_pressed("pad_select"):
+      mask |= (1 << LibretroHost.BUTTON_SELECT)
+  return mask
 
 
 func _set_controller_indicator_mask(mask: int) -> void:
@@ -484,7 +491,7 @@ func _input(event: InputEvent) -> void:
     return
   if _pause_showing:
     if Time.get_ticks_msec() >= _pause_input_ready_msec:
-      if _is_home_button_event(event) or event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
+      if _is_menu_button_event(event) or event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
         get_viewport().set_input_as_handled()
         _on_pause_resume_pressed()
     return
@@ -551,7 +558,7 @@ func _unhandled_input(event: InputEvent) -> void:
     return
 
   if _active_challenge != null and not _result_showing and not _pause_showing:
-    if _is_home_button_event(event) or event.is_action_pressed("ui_cancel"):
+    if _is_menu_button_event(event) or event.is_action_pressed("ui_cancel"):
       get_viewport().set_input_as_handled()
       if not _in_countdown and not _playlist_transitioning and host.is_running():
         _open_pause_overlay()
@@ -938,15 +945,43 @@ func _setup_challenge_play_layout() -> void:
   _sidebar_desc_label.modulate = Color(0.82, 0.86, 0.94)
   desc_scroll.add_child(_sidebar_desc_label)
 
+  var menu_btn := Button.new()
+  menu_btn.name = "SidebarMenuButton"
+  menu_btn.custom_minimum_size = Vector2(0, 36)
+  menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  menu_btn.focus_mode = Control.FOCUS_NONE
+  menu_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+  var menu_btn_normal := StyleBoxFlat.new()
+  menu_btn_normal.bg_color = Color("#1c2235")
+  menu_btn_normal.border_color = Color("#343e5c")
+  menu_btn_normal.set_border_width_all(1)
+  menu_btn_normal.set_corner_radius_all(6)
+  var menu_btn_hover := menu_btn_normal.duplicate()
+  menu_btn_hover.bg_color = Color("#26304b")
+  menu_btn_hover.border_color = Color("#4cc9f0")
+  var menu_btn_pressed := menu_btn_normal.duplicate()
+  menu_btn_pressed.bg_color = Color("#172033")
+  menu_btn_pressed.border_color = Color("#4cc9f0")
+  menu_btn.add_theme_stylebox_override("normal", menu_btn_normal)
+  menu_btn.add_theme_stylebox_override("hover", menu_btn_hover)
+  menu_btn.add_theme_stylebox_override("pressed", menu_btn_pressed)
+  menu_btn.pressed.connect(_on_sidebar_menu_pressed)
+  left_vbox.add_child(menu_btn)
+
+  var menu_btn_center := CenterContainer.new()
+  menu_btn_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+  menu_btn_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+  menu_btn.add_child(menu_btn_center)
+
   var sidebar_hint := ButtonIcon.build_prompt_row(
-    ["@home", AppState.t("common.pause")],
+    ["@start", AppState.t("common.menu")],
     17.0,
-    12,
-    Color(0.55, 0.62, 0.75),
+    13,
+    Color(0.84, 0.89, 0.98),
     BoxContainer.ALIGNMENT_CENTER
   )
-  sidebar_hint.name = "SidebarPauseHint"
-  left_vbox.add_child(sidebar_hint)
+  sidebar_hint.name = "SidebarMenuHint"
+  menu_btn_center.add_child(sidebar_hint)
 
   # --- Center Column: Strictly Centered Integer-Scaled Game Stage ---
   _game_stage.reparent(_challenge_play_split)
@@ -1590,7 +1625,7 @@ func _build_pause_overlay() -> void:
   actions.add_child(_pause_quit_btn)
 
   var hint := ButtonIcon.build_prompt_row(
-    ["@home", "/", "@b", AppState.t("player.pause_hint_resume"), "·", "@a", AppState.t("common.select")],
+    ["@start", "/", "@b", AppState.t("player.pause_hint_resume"), "·", "@a", AppState.t("common.select")],
     18.0,
     12,
     Color(0.60, 0.66, 0.78),
@@ -1894,8 +1929,17 @@ static func _format_download_bytes(byte_count: int) -> String:
   return "%d B" % byte_count
 
 
-static func _is_home_button_event(event: InputEvent) -> bool:
-  return event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_GUIDE
+static func _is_menu_button_event(event: InputEvent) -> bool:
+  return event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START
+
+
+func _on_sidebar_menu_pressed() -> void:
+  if _active_challenge == null or _result_showing or _pause_showing:
+    return
+  if _core_modal_backdrop != null and _core_modal_backdrop.visible:
+    return
+  if not _in_countdown and not _playlist_transitioning and host.is_running():
+    _open_pause_overlay()
 
 
 func _on_overlay_button_focused() -> void:

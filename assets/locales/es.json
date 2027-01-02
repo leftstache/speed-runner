@@ -214,6 +214,7 @@
   "settings.update_error": "No se pudieron comprobar actualizaciones: %s",
   "settings.controls_hint": "Haz clic en un botón para reasignarlo (pulsa cualquier botón o tecla; Esc cancela). Los cambios se aplican al instante y se guardan por consola.",
   "settings.press_any_button": "Pulsa un botón o tecla...",
+  "settings.unbound": "Sin asignar",
   "settings.reset_defaults": "Restablecer valores",
   "settings.console_nes": "NES",
   "settings.console_snes": "SNES",

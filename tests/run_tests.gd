@@ -241,6 +241,17 @@ func _run_settings_and_bindings_tests() -> Dictionary:
   check.call("nes_button_count", InputBindings.get_buttons_for_console("nes").size() == 8)
   check.call("snes_button_count", InputBindings.get_buttons_for_console("snes").size() == 12)
   check.call("gb_button_count", InputBindings.get_buttons_for_console("gb").size() == 8)
+  check.call("start_select_unbound_by_default",
+    not InputBindings.is_button_bound("nes", "start", {})
+    and not InputBindings.is_button_bound("nes", "select", {})
+    and not InputBindings.is_button_bound("snes", "start", {})
+    and not InputBindings.is_button_bound("snes", "select", {})
+    and not InputBindings.is_button_bound("gb", "start", {})
+    and not InputBindings.is_button_bound("gb", "select", {})
+    and InputBindings.is_button_bound("nes", "a", {})
+  )
+  check.call("start_bound_when_overridden", InputBindings.is_button_bound("nes", "start", { "start": { "joy": JOY_BUTTON_GUIDE } }))
+  check.call("unbound_describe_text", "Unbound" in InputBindings.describe_binding(InputBindings.get_button_def("nes", "start"), {}))
 
   var tmp_path := "/tmp/sr_ci_bindings_%d.json" % Time.get_ticks_msec()
   var st := UserStorage.new()

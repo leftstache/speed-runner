@@ -214,6 +214,7 @@
   "settings.update_error": "Could not check for updates: %s",
   "settings.controls_hint": "Click a button to remap it (press any gamepad button or key; Esc cancels). Changes apply immediately and are saved per console.",
   "settings.press_any_button": "Press button / key...",
+  "settings.unbound": "Unbound",
   "settings.reset_defaults": "Reset to Defaults",
   "settings.console_nes": "NES",
   "settings.console_snes": "SNES",
