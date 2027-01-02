@@ -665,6 +665,14 @@ func start_rom(core_name: String, rom_path: String, initial_state: PackedByteArr
     push_error(status_label.text)
     return false
 
+  if _active_challenge != null and not _active_challenge.rom_patches.is_empty():
+    var patch_res := RomPatcher.materialize_patched_rom(playable_rom_path, _active_challenge)
+    if not bool(patch_res.get("ok", false)):
+      status_label.text = str(patch_res.get("error", "Failed to apply ROM patch."))
+      push_error(status_label.text)
+      return false
+    playable_rom_path = str(patch_res["path"])
+
   var rom_err := host.load_rom(playable_rom_path)
   if rom_err != OK:
     status_label.text = "Failed to load ROM: %s" % host.get_last_error()

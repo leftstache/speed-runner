@@ -12,6 +12,7 @@ All notable user-facing changes to SpeedRunner are documented in this file.
 - **Controller Navigation in Settings:** Added automatic initial focus, `L`/`R` tab switching, focus rings, auto-scrolling, and preserved focus across rebuilds so the entire Settings screen works smoothly with a gamepad.
 - **Linux AppImage Icon & Steam Deck Integration:** Fixed AppImage `.DirIcon` (256×256 PNG), embedded desktop/hicolor icons, explicit runtime window icon (`DisplayServer.set_icon`), and automatic user icon/desktop registration in `AppRun` so icons display properly in KDE Plasma and Steam Deck.
 - **Clearer Collection Download Label:** Renamed the **Clone Repo** button to **Download** in the Challenge Collections dialog.
+- **Challenge ROM Patching (`rom-patch`):** Challenge manifests can now declare an ordered `rom-patch` list (`.ips`, `.bps`, and `.ups` files bundled in the `.challenge`), automatically applied in sequence when loading the ROM and cached in the user `patch-cache/` directory.
 
 ## [1.2.0]
 

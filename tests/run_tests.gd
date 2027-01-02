@@ -51,7 +51,15 @@ func _run() -> void:
   for f in r_set["failures"]:
     printerr("  FAIL [SettingsAndBindings]: ", f)
 
-  # 6. Verify all main scenes compile & load cleanly
+  # 6. ROM patcher (IPS/BPS/UPS + ordered multi-patch caching) tests
+  var r_patch := _run_rom_patcher_tests()
+  total_passed += int(r_patch["passed"])
+  total_failed += int(r_patch["failed"])
+  print("[RomPatcher] passed=%d failed=%d" % [int(r_patch["passed"]), int(r_patch["failed"])])
+  for f in r_patch["failures"]:
+    printerr("  FAIL [RomPatcher]: ", f)
+
+  # 7. Verify all main scenes compile & load cleanly
   var r4 := _run_scene_load_tests()
   total_passed += int(r4["passed"])
   total_failed += int(r4["failed"])
@@ -335,6 +343,177 @@ func _run_settings_and_bindings_tests() -> Dictionary:
   DirAccess.remove_absolute(ch_dir.path_join("manifest.yml"))
   DirAccess.remove_absolute(ch_dir)
 
+  return {
+    "passed": int(state["passed"]),
+    "failed": (state["failures"] as Array).size(),
+    "failures": state["failures"],
+  }
+
+
+func _encode_vlq(val: int) -> PackedByteArray:
+  var out := PackedByteArray()
+  var v := val
+  while true:
+    var x := v & 0x7F
+    v >>= 7
+    if v == 0:
+      out.append(0x80 | x)
+      break
+    out.append(x)
+    v -= 1
+  return out
+
+
+func _append_u32_le(buf: PackedByteArray, val: int) -> void:
+  buf.append(val & 0xFF)
+  buf.append((val >> 8) & 0xFF)
+  buf.append((val >> 16) & 0xFF)
+  buf.append((val >> 24) & 0xFF)
+
+
+func _make_ips_patch(offset: int, payload: PackedByteArray, rle_offset: int = -1, rle_len: int = 0, rle_val: int = 0) -> PackedByteArray:
+  var p := "PATCH".to_ascii_buffer()
+  p.append((offset >> 16) & 0xFF)
+  p.append((offset >> 8) & 0xFF)
+  p.append(offset & 0xFF)
+  p.append((payload.size() >> 8) & 0xFF)
+  p.append(payload.size() & 0xFF)
+  p.append_array(payload)
+  if rle_offset >= 0 and rle_len > 0:
+    p.append((rle_offset >> 16) & 0xFF)
+    p.append((rle_offset >> 8) & 0xFF)
+    p.append(rle_offset & 0xFF)
+    p.append(0)
+    p.append(0)
+    p.append((rle_len >> 8) & 0xFF)
+    p.append(rle_len & 0xFF)
+    p.append(rle_val & 0xFF)
+  p.append_array("EOF".to_ascii_buffer())
+  return p
+
+
+func _run_rom_patcher_tests() -> Dictionary:
+  var state := { "passed": 0, "failures": [] }
+  var check := func(label: String, cond: bool) -> void:
+    if cond:
+      state["passed"] = int(state["passed"]) + 1
+    else:
+      (state["failures"] as Array).append(label)
+
+  # 1. IPS patch + RLE record
+  var src := "ABCDEFGH".to_ascii_buffer()
+  var ips := _make_ips_patch(1, "XY".to_ascii_buffer(), 6, 4, 0x5A)
+  var ips_res := RomPatcher.apply_patch_bytes(src, ips, "test.ips")
+  check.call("ips_ok", bool(ips_res["ok"]) and (ips_res["data"] as PackedByteArray).get_string_from_ascii() == "AXYDEFZZZZ")
+
+  # 2. BPS patch (SourceRead + TargetRead + CRC32 validation)
+  var bps_src := "HELLO WORLD".to_ascii_buffer()
+  var bps_tgt := "HELLO SPEED".to_ascii_buffer()
+  var bps := "BPS1".to_ascii_buffer()
+  bps.append_array(_encode_vlq(bps_src.size()))
+  bps.append_array(_encode_vlq(bps_tgt.size()))
+  bps.append_array(_encode_vlq(0)) # metadata size
+  # Action 0 (SourceRead) length 6 -> ((6 - 1) << 2) | 0
+  bps.append_array(_encode_vlq((5 << 2) | 0))
+  # Action 1 (TargetRead) length 5 -> ((5 - 1) << 2) | 1 + "SPEED"
+  bps.append_array(_encode_vlq((4 << 2) | 1))
+  bps.append_array("SPEED".to_ascii_buffer())
+  _append_u32_le(bps, RomPatcher.compute_crc32(bps_src))
+  _append_u32_le(bps, RomPatcher.compute_crc32(bps_tgt))
+  _append_u32_le(bps, RomPatcher.compute_crc32(bps))
+  var bps_res := RomPatcher.apply_patch_bytes(bps_src, bps, "test.bps")
+  check.call("bps_ok", bool(bps_res["ok"]) and (bps_res["data"] as PackedByteArray).get_string_from_ascii() == "HELLO SPEED")
+  var bps_bad := RomPatcher.apply_patch_bytes("WRONG INPUT".to_ascii_buffer(), bps, "test.bps")
+  check.call("bps_rejects_wrong_source", not bool(bps_bad["ok"]))
+
+  # 3. UPS patch (XOR + CRC32 validation)
+  var ups_src := "AAAA".to_ascii_buffer()
+  var ups_tgt := "ABCA".to_ascii_buffer()
+  var ups := "UPS1".to_ascii_buffer()
+  ups.append_array(_encode_vlq(ups_src.size()))
+  ups.append_array(_encode_vlq(ups_tgt.size()))
+  ups.append_array(_encode_vlq(1)) # skip 1 byte ('A')
+  ups.append(0x41 ^ 0x42)
+  ups.append(0x41 ^ 0x43)
+  ups.append(0x00) # terminator
+  _append_u32_le(ups, RomPatcher.compute_crc32(ups_src))
+  _append_u32_le(ups, RomPatcher.compute_crc32(ups_tgt))
+  _append_u32_le(ups, RomPatcher.compute_crc32(ups))
+  var ups_res := RomPatcher.apply_patch_bytes(ups_src, ups, "test.ups")
+  check.call("ups_ok", bool(ups_res["ok"]) and (ups_res["data"] as PackedByteArray).get_string_from_ascii() == "ABCA")
+
+  # 4. End-to-end challenge manifest rom-patch ordering + patch-cache hit & invalidation (dir + zip)
+  var stamp := Time.get_ticks_msec()
+  var root_tmp := "/tmp/sr_ci_patch_%d" % stamp
+  var ch_dir := root_tmp.path_join("multi.challenge")
+  var cache_dir := root_tmp.path_join("patch-cache")
+  var rom_file := root_tmp.path_join("base.nes")
+  DirAccess.make_dir_recursive_absolute(ch_dir.path_join("patches"))
+  var rf := FileAccess.open(rom_file, FileAccess.WRITE)
+  rf.store_buffer("01234567".to_ascii_buffer())
+  rf.close()
+
+  var p1 := _make_ips_patch(0, "AAAA".to_ascii_buffer())
+  var p2 := _make_ips_patch(2, "BB".to_ascii_buffer())
+  var fp1 := FileAccess.open(ch_dir.path_join("patches/p1.ips"), FileAccess.WRITE)
+  fp1.store_buffer(p1)
+  fp1.close()
+  var fp2 := FileAccess.open(ch_dir.path_join("patches/p2.ips"), FileAccess.WRITE)
+  fp2.store_buffer(p2)
+  fp2.close()
+  var mf := FileAccess.open(ch_dir.path_join("manifest.yml"), FileAccess.WRITE)
+  mf.store_string("name: Patched\ncore: fceumm\nrom:\n  sha256: deadbeef\nrom-patch:\n  - patches/p1.ips\n  - patches/p2.ips\n")
+  mf.close()
+
+  var ch := ChallengeLoader.load_challenge(ch_dir)
+  check.call("manifest_rom_patch_parsed", ch.rom_patches.size() == 2 and ch.rom_patches[0] == "patches/p1.ips" and ch.rom_patches[1] == "patches/p2.ips")
+
+  var mat1 := RomPatcher.materialize_patched_rom(rom_file, ch, cache_dir)
+  check.call("materialize_order_1_then_2",
+    bool(mat1["ok"])
+    and not bool(mat1["cached"])
+    and str(mat1["path"]).ends_with(".nes")
+    and FileAccess.get_file_as_bytes(str(mat1["path"])).get_string_from_ascii() == "AABB4567"
+  )
+  var mat1_hit := RomPatcher.materialize_patched_rom(rom_file, ch, cache_dir)
+  check.call("materialize_cache_hit", bool(mat1_hit["ok"]) and bool(mat1_hit["cached"]) and str(mat1_hit["path"]) == str(mat1["path"]))
+
+  # Reverse order -> p2 then p1 overwrites bytes 0..3 with AAAA, producing a different cache entry
+  var mf_rev := FileAccess.open(ch_dir.path_join("manifest.yml"), FileAccess.WRITE)
+  mf_rev.store_string("name: Patched\ncore: fceumm\nrom:\n  sha256: deadbeef\nrom-patch: [patches/p2.ips, patches/p1.ips]\n")
+  mf_rev.close()
+  var ch_rev := ChallengeLoader.load_challenge(ch_dir)
+  var mat_rev := RomPatcher.materialize_patched_rom(rom_file, ch_rev, cache_dir)
+  check.call("materialize_order_2_then_1",
+    bool(mat_rev["ok"])
+    and not bool(mat_rev["cached"])
+    and str(mat_rev["path"]) != str(mat1["path"])
+    and FileAccess.get_file_as_bytes(str(mat_rev["path"])).get_string_from_ascii() == "AAAA4567"
+  )
+
+  # Also test .challenge zip archive
+  var ch_zip := root_tmp.path_join("zipped.challenge")
+  var zp := ZIPPacker.new()
+  zp.open(ch_zip)
+  zp.start_file("manifest.yml")
+  zp.write_file("name: Zipped\ncore: fceumm\nrom:\n  sha256: deadbeef\nrom-patch: [p1.ips, p2.ips]\n".to_utf8_buffer())
+  zp.close_file()
+  zp.start_file("p1.ips")
+  zp.write_file(p1)
+  zp.close_file()
+  zp.start_file("p2.ips")
+  zp.write_file(p2)
+  zp.close_file()
+  zp.close()
+
+  var ch_z := ChallengeLoader.load_challenge(ch_zip)
+  var mat_z := RomPatcher.materialize_patched_rom(rom_file, ch_z, cache_dir)
+  check.call("materialize_from_zip_challenge",
+    bool(mat_z["ok"])
+    and FileAccess.get_file_as_bytes(str(mat_z["path"])).get_string_from_ascii() == "AABB4567"
+  )
+
+  RomLibrary._remove_dir_recursive(root_tmp)
   return {
     "passed": int(state["passed"]),
     "failed": (state["failures"] as Array).size(),

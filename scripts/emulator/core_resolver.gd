@@ -22,6 +22,12 @@ static func get_save_dir() -> String:
   return dir_path
 
 
+static func get_patch_cache_dir() -> String:
+  var dir_path := get_app_data_dir().path_join("patch-cache")
+  DirAccess.make_dir_recursive_absolute(dir_path)
+  return dir_path
+
+
 static func get_core_extension() -> String:
   match OS.get_name():
     "Windows":

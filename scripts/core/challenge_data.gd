@@ -14,6 +14,7 @@ var core: String = ""
 
 var rom_description: String = ""
 var rom_sha256: String = ""
+var rom_patches: PackedStringArray = PackedStringArray()
 var enabled_buttons_defined: bool = false
 var enabled_buttons: PackedStringArray = PackedStringArray()
 

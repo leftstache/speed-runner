@@ -161,6 +161,19 @@ static func _populate_from_manifest(challenge: ChallengeData, manifest_text: Str
   if challenge.core.is_empty():
     challenge.core = _infer_default_core(challenge.rom_description)
 
+  # Optional `rom-patch` list (at root or under `rom:`), applied in declared order.
+  var raw_patches: Variant = null
+  if root.has("rom-patch"):
+    raw_patches = root["rom-patch"]
+  elif root.has("rom-patches"):
+    raw_patches = root["rom-patches"]
+  elif rom_dict is Dictionary and (rom_dict as Dictionary).has("patch"):
+    raw_patches = (rom_dict as Dictionary)["patch"]
+  elif rom_dict is Dictionary and (rom_dict as Dictionary).has("rom-patch"):
+    raw_patches = (rom_dict as Dictionary)["rom-patch"]
+  if raw_patches != null:
+    challenge.rom_patches = _parse_rom_patches(raw_patches)
+
   # Optional `enabled-buttons` list (at root or under `rules`).
   # When omitted, Start and Select are disabled by default while gameplay buttons remain enabled.
   var raw_enabled: Variant = null
@@ -265,6 +278,60 @@ static func parse_duration_seconds(raw: String) -> float:
 
 
 const CHEER_EFFECTS := ["yay", "cheer", "fireworks", "confetti"]
+
+
+static func _parse_rom_patches(raw: Variant) -> PackedStringArray:
+  var result: PackedStringArray = PackedStringArray()
+  var items: Array = []
+  if raw is Array:
+    items = raw
+  elif raw is PackedStringArray:
+    for s in raw:
+      items.append(s)
+  elif raw != null:
+    var single := str(raw).strip_edges()
+    if not single.is_empty():
+      items.append(single)
+  for item in items:
+    var clean := str(item).strip_edges().replace("\\", "/")
+    while clean.begins_with("./"):
+      clean = clean.substr(2)
+    while clean.begins_with("/"):
+      clean = clean.substr(1)
+    if clean.is_empty() or clean.contains(".."):
+      continue
+    result.append(clean)
+  return result
+
+
+static func read_challenge_entry(challenge_path: String, rel_path: String) -> PackedByteArray:
+  var clean_challenge := challenge_path.strip_edges()
+  while clean_challenge.ends_with("/") or clean_challenge.ends_with("\\"):
+    clean_challenge = clean_challenge.substr(0, clean_challenge.length() - 1)
+  var clean_rel := rel_path.strip_edges().replace("\\", "/")
+  while clean_rel.begins_with("./"):
+    clean_rel = clean_rel.substr(2)
+  while clean_rel.begins_with("/"):
+    clean_rel = clean_rel.substr(1)
+  if clean_challenge.is_empty() or clean_rel.is_empty() or clean_rel.contains(".."):
+    return PackedByteArray()
+
+  if DirAccess.dir_exists_absolute(clean_challenge):
+    var full_path := clean_challenge.path_join(clean_rel)
+    if FileAccess.file_exists(full_path):
+      return FileAccess.get_file_as_bytes(full_path)
+    return PackedByteArray()
+
+  if not FileAccess.file_exists(clean_challenge):
+    return PackedByteArray()
+  var zip := ZIPReader.new()
+  if zip.open(clean_challenge) != OK:
+    return PackedByteArray()
+  var data := PackedByteArray()
+  if zip.file_exists(clean_rel):
+    data = zip.read_file(clean_rel)
+  zip.close()
+  return data
 
 
 static func _parse_enabled_buttons(raw: Variant) -> PackedStringArray:
