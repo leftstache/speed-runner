@@ -33,6 +33,13 @@ var _chip_normal_style: StyleBoxFlat
 var _chip_hover_style: StyleBoxFlat
 var _chip_sel_normal_style: StyleBoxFlat
 var _chip_sel_hover_style: StyleBoxFlat
+var _btn_normal_style: StyleBoxFlat
+var _btn_hover_style: StyleBoxFlat
+var _btn_focus_style: StyleBoxFlat
+var _suppress_focus_sfx: bool = false
+var _bindings_scroll: ScrollContainer = null
+var _remap_buttons: Dictionary = {}
+var _lang_buttons: Dictionary = {}
 
 
 func _ready() -> void:
@@ -45,6 +52,7 @@ func _ready() -> void:
   _build_ui()
   AppState.fade_in_menu_bgm()
   _refresh_all()
+  call_deferred("_focus_active_tab_default")
 
 
 func _input(event: InputEvent) -> void:
@@ -60,17 +68,19 @@ func _input(event: InputEvent) -> void:
       return
     var kc: int = int(event.keycode)
     if kc > 0:
+      var key_name := _capturing_button_key
       AppState.play_ui_sfx("confirm")
-      AppState.storage.set_console_button_binding(_selected_console, _capturing_button_key, "key", kc)
-      _finish_capture()
+      AppState.storage.set_console_button_binding(_selected_console, key_name, "key", kc)
+      _finish_capture(key_name)
     return
 
   if event is InputEventJoypadButton and event.pressed:
     get_viewport().set_input_as_handled()
     var jb: int = int(event.button_index)
+    var key_name := _capturing_button_key
     AppState.play_ui_sfx("confirm")
-    AppState.storage.set_console_button_binding(_selected_console, _capturing_button_key, "joy", jb)
-    _finish_capture()
+    AppState.storage.set_console_button_binding(_selected_console, key_name, "joy", jb)
+    _finish_capture(key_name)
     return
 
 
@@ -80,6 +90,23 @@ func _unhandled_input(event: InputEvent) -> void:
   if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pad_b"):
     get_viewport().set_input_as_handled()
     _on_back_pressed()
+    return
+  if event.is_action_pressed("pad_l"):
+    get_viewport().set_input_as_handled()
+    var count := _tabs.get_tab_count()
+    if count > 1:
+      _tabs.current_tab = (_tabs.current_tab + count - 1) % count
+    return
+  if event.is_action_pressed("pad_r"):
+    get_viewport().set_input_as_handled()
+    var count := _tabs.get_tab_count()
+    if count > 1:
+      _tabs.current_tab = (_tabs.current_tab + 1) % count
+    return
+  if get_viewport().gui_get_focus_owner() == null:
+    if event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down") or event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+      get_viewport().set_input_as_handled()
+      _focus_active_tab_default()
 
 
 func _init_styles() -> void:
@@ -105,18 +132,67 @@ func _init_styles() -> void:
   _chip_sel_hover_style = _chip_sel_normal_style.duplicate()
   _chip_sel_hover_style.bg_color = Color("#295c85")
 
+  _btn_normal_style = StyleBoxFlat.new()
+  _btn_normal_style.bg_color = Color("#23293d")
+  _btn_normal_style.border_color = Color("#3a4361")
+  _btn_normal_style.set_border_width_all(1)
+  _btn_normal_style.set_corner_radius_all(6)
+  _btn_normal_style.content_margin_left = 12
+  _btn_normal_style.content_margin_right = 12
+  _btn_normal_style.content_margin_top = 6
+  _btn_normal_style.content_margin_bottom = 6
+
+  _btn_hover_style = _btn_normal_style.duplicate()
+  _btn_hover_style.bg_color = Color("#2e3752")
+  _btn_hover_style.border_color = Color("#5ce1e6")
+
+  _btn_focus_style = _btn_normal_style.duplicate()
+  _btn_focus_style.bg_color = Color("#29415c")
+  _btn_focus_style.border_color = Color("#5ce1e6")
+  _btn_focus_style.set_border_width_all(2)
+
+
+func _apply_action_btn_style(btn: Button) -> void:
+  btn.focus_mode = Control.FOCUS_ALL
+  btn.add_theme_stylebox_override("normal", _btn_normal_style)
+  btn.add_theme_stylebox_override("hover", _btn_hover_style)
+  btn.add_theme_stylebox_override("focus", _btn_focus_style)
+  btn.add_theme_stylebox_override("pressed", _btn_focus_style)
+  if not btn.focus_entered.is_connected(_on_button_focused):
+    btn.focus_entered.connect(_on_button_focused)
+
+
+func _on_button_focused() -> void:
+  if not _suppress_focus_sfx:
+    AppState.play_ui_sfx("move")
+
+
+func _grab_focus_quiet(ctrl: Control) -> void:
+  if ctrl == null or not is_instance_valid(ctrl) or not ctrl.is_visible_in_tree():
+    return
+  _suppress_focus_sfx = true
+  ctrl.grab_focus()
+  call_deferred("_clear_focus_sfx_suppress")
+
+
+func _clear_focus_sfx_suppress() -> void:
+  _suppress_focus_sfx = false
+
 
 func _apply_chip_style(btn: Button, selected: bool) -> void:
+  btn.focus_mode = Control.FOCUS_ALL
+  if not btn.focus_entered.is_connected(_on_button_focused):
+    btn.focus_entered.connect(_on_button_focused)
   if selected:
     btn.add_theme_stylebox_override("normal", _chip_sel_normal_style)
     btn.add_theme_stylebox_override("hover", _chip_sel_hover_style)
-    btn.add_theme_stylebox_override("focus", _chip_sel_hover_style)
+    btn.add_theme_stylebox_override("focus", _btn_focus_style)
     btn.add_theme_stylebox_override("pressed", _chip_sel_hover_style)
     btn.add_theme_color_override("font_color", Color("#ffffff"))
   else:
     btn.add_theme_stylebox_override("normal", _chip_normal_style)
     btn.add_theme_stylebox_override("hover", _chip_hover_style)
-    btn.add_theme_stylebox_override("focus", _chip_hover_style)
+    btn.add_theme_stylebox_override("focus", _btn_focus_style)
     btn.add_theme_stylebox_override("pressed", _chip_hover_style)
     btn.add_theme_color_override("font_color", Color("#cbd5e8"))
 
@@ -146,6 +222,7 @@ func _build_ui() -> void:
 
   _back_btn = Button.new()
   _back_btn.name = "BackButton"
+  _apply_action_btn_style(_back_btn)
   _back_btn.pressed.connect(_on_back_pressed)
   top_bar.add_child(_back_btn)
 
@@ -158,6 +235,8 @@ func _build_ui() -> void:
   _tabs.name = "SettingsTabs"
   _tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
   _tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+  _tabs.tab_focus_mode = Control.FOCUS_ALL
+  _tabs.tab_changed.connect(_on_tab_changed)
   root_vbox.add_child(_tabs)
 
   _build_general_tab()
@@ -232,12 +311,14 @@ func _build_general_tab() -> void:
   _check_updates_btn = Button.new()
   _check_updates_btn.name = "CheckUpdatesButton"
   _check_updates_btn.custom_minimum_size = Vector2(170, 34)
+  _apply_action_btn_style(_check_updates_btn)
   _check_updates_btn.pressed.connect(_on_check_updates_pressed)
   upd_actions.add_child(_check_updates_btn)
 
   _open_releases_btn = Button.new()
   _open_releases_btn.name = "OpenReleasesButton"
   _open_releases_btn.custom_minimum_size = Vector2(170, 34)
+  _apply_action_btn_style(_open_releases_btn)
   _open_releases_btn.pressed.connect(_on_open_releases_pressed)
   upd_actions.add_child(_open_releases_btn)
 
@@ -288,19 +369,21 @@ func _build_controls_tab() -> void:
 
   _reset_console_btn = Button.new()
   _reset_console_btn.name = "ResetConsoleDefaultsButton"
+  _apply_action_btn_style(_reset_console_btn)
   _reset_console_btn.pressed.connect(_on_reset_console_pressed)
   header.add_child(_reset_console_btn)
 
-  var scroll := ScrollContainer.new()
-  scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-  scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-  vbox.add_child(scroll)
+  _bindings_scroll = ScrollContainer.new()
+  _bindings_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+  _bindings_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+  _bindings_scroll.follow_focus = true
+  vbox.add_child(_bindings_scroll)
 
   _bindings_list_box = VBoxContainer.new()
   _bindings_list_box.name = "BindingsListBox"
   _bindings_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
   _bindings_list_box.add_theme_constant_override("separation", 6)
-  scroll.add_child(_bindings_list_box)
+  _bindings_scroll.add_child(_bindings_list_box)
 
 
 func _refresh_all() -> void:
@@ -320,7 +403,7 @@ func _refresh_all() -> void:
 
   ButtonIcon.populate_prompt_row(
     _footer_hint,
-    ["@b", AppState.t("common.back")],
+    ["@l", "/", "@r", AppState.t("settings.switch_tabs"), "·", "@a", AppState.t("common.select"), "·", "@b", AppState.t("common.back")],
     17.0,
     12,
     Color(0.58, 0.64, 0.76)
@@ -331,13 +414,41 @@ func _refresh_all() -> void:
   _rebuild_bindings_list()
 
 
+func _on_tab_changed(_tab_idx: int) -> void:
+  _cancel_capture()
+  AppState.play_ui_sfx("move")
+  call_deferred("_focus_active_tab_default")
+
+
+func _focus_active_tab_default() -> void:
+  if not is_inside_tree():
+    return
+  if _tabs.current_tab == 0:
+    var cur := AppState.get_locale()
+    if _lang_buttons.has(cur) and is_instance_valid(_lang_buttons[cur]):
+      _grab_focus_quiet(_lang_buttons[cur])
+      return
+    for k in _lang_buttons.keys():
+      if is_instance_valid(_lang_buttons[k]):
+        _grab_focus_quiet(_lang_buttons[k])
+        return
+    _grab_focus_quiet(_check_updates_btn)
+  else:
+    if _console_buttons.has(_selected_console) and is_instance_valid(_console_buttons[_selected_console]):
+      _grab_focus_quiet(_console_buttons[_selected_console])
+      return
+    _grab_focus_quiet(_back_btn)
+
+
 func _rebuild_language_buttons() -> void:
+  _lang_buttons.clear()
   for child in _lang_buttons_box.get_children():
     _lang_buttons_box.remove_child(child)
     child.queue_free()
 
   var current := AppState.get_locale()
   var locales := AppState.locale_manager.get_available_locales()
+  var lang_list: Array[Button] = []
   for item in locales:
     var code := str(item["code"])
     var display := str(item["name"])
@@ -350,8 +461,27 @@ func _rebuild_language_buttons() -> void:
       AppState.play_ui_sfx("confirm")
       AppState.set_locale(captured_code)
       _refresh_all()
+      if _lang_buttons.has(captured_code):
+        call_deferred("_grab_focus_quiet", _lang_buttons[captured_code])
     )
     _lang_buttons_box.add_child(btn)
+    _lang_buttons[code] = btn
+    lang_list.append(btn)
+
+  # Wire vertical focus neighbors between language chips and update buttons
+  if not lang_list.is_empty():
+    for i in range(lang_list.size()):
+      var lb := lang_list[i]
+      lb.focus_neighbor_bottom = _check_updates_btn.get_path()
+      if i > 0:
+        lb.focus_neighbor_left = lang_list[i - 1].get_path()
+      if i + 1 < lang_list.size():
+        lb.focus_neighbor_right = lang_list[i + 1].get_path()
+    var first_lang := lang_list[0]
+    _check_updates_btn.focus_neighbor_top = first_lang.get_path()
+    _open_releases_btn.focus_neighbor_top = first_lang.get_path()
+  _check_updates_btn.focus_neighbor_right = _open_releases_btn.get_path()
+  _open_releases_btn.focus_neighbor_left = _check_updates_btn.get_path()
 
 
 func _refresh_console_buttons() -> void:
@@ -374,13 +504,15 @@ func _on_console_selected(console_id: String) -> void:
   _rebuild_bindings_list()
 
 
-func _rebuild_bindings_list() -> void:
+func _rebuild_bindings_list(focus_key: String = "") -> void:
+  _remap_buttons.clear()
   for child in _bindings_list_box.get_children():
     _bindings_list_box.remove_child(child)
     child.queue_free()
 
   var buttons := InputBindings.get_buttons_for_console(_selected_console)
   var overrides := AppState.storage.get_console_button_mappings(_selected_console)
+  var ordered_remap_btns: Array[Button] = []
 
   for bdef in buttons:
     var bkey := str(bdef["key"])
@@ -413,10 +545,45 @@ func _rebuild_bindings_list() -> void:
     var remap_btn := Button.new()
     remap_btn.name = "RemapBtn_" + bkey
     remap_btn.custom_minimum_size = Vector2(150, 32)
+    _apply_action_btn_style(remap_btn)
     remap_btn.text = AppState.t("settings.press_any_button") if _capturing_button_key == bkey else AppState.t("common.select")
     var captured_key := bkey
     remap_btn.pressed.connect(func() -> void: _start_capture(captured_key, remap_btn))
     row.add_child(remap_btn)
+    _remap_buttons[bkey] = remap_btn
+    ordered_remap_btns.append(remap_btn)
+
+  # Wire explicit focus chain for console buttons, reset button, and remap buttons
+  var console_list: Array[Button] = []
+  for cid in InputBindings.CONSOLES:
+    if _console_buttons.has(cid):
+      console_list.append(_console_buttons[cid])
+  for i in range(console_list.size()):
+    var cb := console_list[i]
+    if i > 0:
+      cb.focus_neighbor_left = console_list[i - 1].get_path()
+    if i + 1 < console_list.size():
+      cb.focus_neighbor_right = console_list[i + 1].get_path()
+    else:
+      cb.focus_neighbor_right = _reset_console_btn.get_path()
+    if not ordered_remap_btns.is_empty():
+      cb.focus_neighbor_bottom = ordered_remap_btns[0].get_path()
+  if not console_list.is_empty():
+    _reset_console_btn.focus_neighbor_left = console_list[console_list.size() - 1].get_path()
+  if not ordered_remap_btns.is_empty():
+    _reset_console_btn.focus_neighbor_bottom = ordered_remap_btns[0].get_path()
+    var top_target: Button = _console_buttons.get(_selected_console, _reset_console_btn)
+    for i in range(ordered_remap_btns.size()):
+      var rb := ordered_remap_btns[i]
+      if i == 0:
+        rb.focus_neighbor_top = top_target.get_path()
+      else:
+        rb.focus_neighbor_top = ordered_remap_btns[i - 1].get_path()
+      if i + 1 < ordered_remap_btns.size():
+        rb.focus_neighbor_bottom = ordered_remap_btns[i + 1].get_path()
+
+  if not focus_key.is_empty() and _remap_buttons.has(focus_key):
+    call_deferred("_grab_focus_quiet", _remap_buttons[focus_key])
 
 
 func _start_capture(button_key: String, btn: Button) -> void:
@@ -431,15 +598,16 @@ func _start_capture(button_key: String, btn: Button) -> void:
 func _cancel_capture() -> void:
   if _capturing_button_key.is_empty():
     return
+  var prev_key := _capturing_button_key
   _capturing_button_key = ""
   _capturing_remap_btn = null
-  _rebuild_bindings_list()
+  _rebuild_bindings_list(prev_key)
 
 
-func _finish_capture() -> void:
+func _finish_capture(focused_key: String = "") -> void:
   _capturing_button_key = ""
   _capturing_remap_btn = null
-  _rebuild_bindings_list()
+  _rebuild_bindings_list(focused_key)
 
 
 func _on_reset_console_pressed() -> void:
@@ -447,6 +615,7 @@ func _on_reset_console_pressed() -> void:
   AppState.play_ui_sfx("back")
   AppState.storage.reset_console_button_mappings(_selected_console)
   _rebuild_bindings_list()
+  call_deferred("_grab_focus_quiet", _reset_console_btn)
 
 
 func _on_check_updates_pressed() -> void:

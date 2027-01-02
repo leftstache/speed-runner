@@ -9,6 +9,7 @@ All notable user-facing changes to SpeedRunner are documented in this file.
 - **Select + Start Fast Restart:** Holding `Select` while pressing `Start` during gameplay triggers an immediate fast restart without opening the Menu.
 - **Per-Challenge `enabled-buttons`:** Challenge manifests can now declare `enabled-buttons` to restrict or allow specific buttons (with `start` and `select` disabled by default unless explicitly enabled).
 - **Unbound Buttons Warning & Quick Bind:** When a challenge enables buttons that are currently unbound (such as `Start` or `Select`), SpeedRunner alerts you and provides a **Controller Settings** quick-bind modal so you can bind them on the spot before playing.
+- **Controller Navigation in Settings:** Added automatic initial focus, `L`/`R` tab switching, focus rings, auto-scrolling, and preserved focus across rebuilds so the entire Settings screen works smoothly with a gamepad.
 
 ## [1.2.0]
 

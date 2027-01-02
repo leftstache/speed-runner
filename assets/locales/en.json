@@ -209,6 +209,7 @@
   "settings.title": "Settings",
   "settings.tab_general": "General",
   "settings.tab_controls": "Controls",
+  "settings.switch_tabs": "Tabs",
   "settings.language_heading": "Language",
   "settings.language_hint": "Choose the display language for menus and localized challenge descriptions.",
   "settings.updates_heading": "Updates",
