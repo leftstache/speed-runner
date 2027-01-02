@@ -9,11 +9,6 @@ on:
         description: "Release tag (e.g. v1.1.0) to build artifacts for"
         required: true
         type: string
-      bump_version:
-        description: "Increment minor version on main after publishing"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -199,46 +194,3 @@ jobs:
             "${ASSETS[@]}" \
             --repo "${{ github.repository }}" \
             --clobber
-
-  bump-version:
-    name: Increment Minor Version on main
-    needs: [publish-release]
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.bump_version == true)
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout main
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Increment minor version in project.godot
-        id: bump
-        run: |
-          if [[ "${{ github.event_name }}" == "release" ]]; then
-            TAG="${{ github.event.release.tag_name }}"
-          else
-            TAG="${{ inputs.tag }}"
-          fi
-          NEW_VER="$(python3 scripts/bump_minor_version.py --released-version "$TAG")"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "new_version=$NEW_VER" >> "$GITHUB_OUTPUT"
-          echo "Next version on main: $NEW_VER"
-
-      - name: Commit and push bumped version to main
-        run: |
-          if git diff --quiet project.godot; then
-            echo "project.godot is already at or ahead of ${{ steps.bump.outputs.new_version }}; nothing to commit."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add project.godot
-          git commit -m "Bump version to ${{ steps.bump.outputs.new_version }} after ${{ steps.bump.outputs.tag }} release [skip ci]"
-          git push origin HEAD:main
