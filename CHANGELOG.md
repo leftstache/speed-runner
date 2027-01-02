@@ -15,6 +15,7 @@ All notable user-facing changes to SpeedRunner are documented in this file.
 - **Challenge ROM Patching (`rom-patch`):** Challenge manifests can now declare an ordered `rom-patch` list (`.ips`, `.bps`, and `.ups` files bundled in the `.challenge`), automatically applied in sequence when loading the ROM and cached in the user `patch-cache/` directory.
 - **Initial RAM Overrides (`initial-ram`):** Challenge manifests can now specify RAM addresses and values to write right after loading the save state and before the countdown/timer begins (e.g., setting a power-up state without re-recording the save state).
 - **In-Place Linux AppImage Self-Update:** When running from a Linux AppImage, **Settings → Check for Updates** now offers an **Install Update** button that downloads the new AppImage, verifies its SHA-256 checksum, atomically replaces it in place (keeping Steam/desktop shortcuts intact), and lets you restart directly into the new version.
+- **Recent ROMs in Library Manager:** Library Manager now tracks your last 10 played ROMs and displays them automatically when neither a Folder nor Letter filter is selected.
 
 ## [1.2.0]
 

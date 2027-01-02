@@ -142,6 +142,7 @@
   "library.count_shown_total": "0 mostradas · %d ROM(s) totales",
   "library.count_of_total": "%d de %d ROM(s)",
   "library.count_paged": "%d–%d de %d coincidentes · %d totales",
+  "library.recent_roms_count": "ROMs recientes (%d) · %d totales",
   "library.cores_header": "Núcleos oficiales de Libretro Buildbot (%s) → %s",
   "library.open_cores_folder": "Abrir Carpeta de Núcleos",
   "library.core_installed": "Instalado (%s) — %s",

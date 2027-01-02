@@ -280,6 +280,23 @@ func _run_settings_and_bindings_tests() -> Dictionary:
 
   st2.reset_console_button_mappings("nes")
   check.call("reset_nes_only", st2.get_console_button_mappings("nes").is_empty() and not st2.get_console_button_mappings("snes").is_empty())
+
+  # Recent ROMs tracking: ordering, dedupe, max 10 cap, persistence
+  for idx in range(12):
+    st2.record_recent_rom("/roms/game_%02d.nes" % idx)
+  st2.record_recent_rom("/roms/game_05.nes")
+  var st3 := UserStorage.new()
+  st3.settings_path = tmp_path
+  st3.load_all()
+  var recents := st3.get_recent_roms()
+  check.call("recent_roms_cap_dedupe_order",
+    recents.size() == 10
+    and recents[0] == "/roms/game_05.nes"
+    and recents[1] == "/roms/game_11.nes"
+    and recents[9] == "/roms/game_02.nes"
+    and not recents.has("/roms/game_00.nes")
+    and not recents.has("/roms/game_01.nes")
+  )
   if FileAccess.file_exists(tmp_path):
     DirAccess.remove_absolute(tmp_path)
 

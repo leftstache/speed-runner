@@ -679,6 +679,9 @@ func start_rom(core_name: String, rom_path: String, initial_state: PackedByteArr
     push_error(status_label.text)
     return false
 
+  if AppState != null and AppState.storage != null and not rom_path.is_empty():
+    AppState.storage.record_recent_rom(rom_path)
+
   screen_rect.texture = host.get_texture()
   _last_canvas_tex_size = Vector2i.ZERO
   call_deferred("_update_emulator_canvas_size")

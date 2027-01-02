@@ -27,6 +27,7 @@ func _load_settings() -> void:
     "rom_tag_filters": {},
     "locale": "en",
     "button_mappings": {},
+    "recent_roms": [],
   }
   if not FileAccess.file_exists(settings_path):
     return
@@ -41,6 +42,15 @@ func _load_settings() -> void:
       _settings["locale"] = str(parsed["locale"]).strip_edges().to_lower()
     if parsed.has("button_mappings") and parsed["button_mappings"] is Dictionary:
       _settings["button_mappings"] = parsed["button_mappings"]
+    if parsed.has("recent_roms") and parsed["recent_roms"] is Array:
+      var clean_recent: Array = []
+      for item in (parsed["recent_roms"] as Array):
+        var rp := str(item).strip_edges()
+        if not rp.is_empty() and not clean_recent.has(rp):
+          clean_recent.append(rp)
+          if clean_recent.size() >= MAX_RECENT_ROMS:
+            break
+      _settings["recent_roms"] = clean_recent
     if parsed.has("rom_tag_filters") and parsed["rom_tag_filters"] is Dictionary:
       var clean_filters: Dictionary = {}
       var raw_filters: Dictionary = parsed["rom_tag_filters"]
@@ -377,6 +387,37 @@ func record_time(challenge_key: String, time_ms: int) -> Dictionary:
     "total": entries.size(),
     "window": window,
   }
+
+
+const MAX_RECENT_ROMS := 10
+
+
+func get_recent_roms() -> PackedStringArray:
+  var out: PackedStringArray = PackedStringArray()
+  var raw: Variant = _settings.get("recent_roms", [])
+  if raw is Array:
+    for item in (raw as Array):
+      var p := str(item).strip_edges()
+      if not p.is_empty() and not out.has(p):
+        out.append(p)
+        if out.size() >= MAX_RECENT_ROMS:
+          break
+  return out
+
+
+func record_recent_rom(rom_path: String) -> void:
+  var clean := rom_path.strip_edges()
+  if clean.is_empty():
+    return
+  var updated: Array = [clean]
+  var existing := get_recent_roms()
+  for p in existing:
+    if p != clean:
+      updated.append(p)
+      if updated.size() >= MAX_RECENT_ROMS:
+        break
+  _settings["recent_roms"] = updated
+  save_settings()
 
 
 static func format_utc_timestamp_now() -> String:

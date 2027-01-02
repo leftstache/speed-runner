@@ -539,6 +539,65 @@ func get_rom_count() -> int:
   return _rom_count
 
 
+func get_rom_entry_by_path(rom_path: String) -> Dictionary:
+  var clean := rom_path.strip_edges()
+  if clean.is_empty():
+    return {}
+
+  var source_path := clean
+  var entry_name := ""
+  var hash_idx := clean.find("#")
+  if hash_idx > 0:
+    source_path = clean.substr(0, hash_idx)
+    entry_name = clean.substr(hash_idx + 1)
+
+  if not rom_exists(clean):
+    return {}
+
+  var is_arch := not entry_name.is_empty()
+  var filename := entry_name.get_file() if is_arch else source_path.get_file()
+  var sz := 0
+  var sha := ""
+
+  var cached: Variant = _path_cache.get(source_path, null)
+  if cached is Dictionary:
+    var cdict: Dictionary = cached
+    if is_arch and bool(cdict.get("is_archive", false)):
+      var entries: Variant = cdict.get("entries", null)
+      if entries is Dictionary and (entries as Dictionary).has(entry_name):
+        var inner: Variant = (entries as Dictionary)[entry_name]
+        if inner is Dictionary:
+          sz = int((inner as Dictionary).get("size", 0))
+          sha = str((inner as Dictionary).get("sha256", "")).to_lower()
+    elif not is_arch and not bool(cdict.get("is_archive", false)):
+      sz = int(cdict.get("size", 0))
+      sha = str(cdict.get("sha256", "")).to_lower()
+
+  if not is_arch and sz <= 0 and FileAccess.file_exists(source_path):
+    var f := FileAccess.open(source_path, FileAccess.READ)
+    if f != null:
+      sz = f.get_length()
+      f.close()
+
+  var sys := infer_system_label(filename)
+  var archive_name := source_path.get_file() if is_arch else ""
+  return {
+    "path": clean,
+    "archive_path": source_path if is_arch else "",
+    "archive_name": archive_name,
+    "archive_name_lower": archive_name.to_lower(),
+    "entry_name": entry_name,
+    "is_archive": is_arch,
+    "filename": filename,
+    "filename_lower": filename.to_lower(),
+    "system": sys,
+    "system_lower": sys.to_lower(),
+    "core": CoreResolver.infer_core_for_rom(filename),
+    "size": sz,
+    "sha256": sha,
+  }
+
+
 func get_all_roms() -> Array[Dictionary]:
   var out: Array[Dictionary] = []
   for path_key in _path_cache.keys():

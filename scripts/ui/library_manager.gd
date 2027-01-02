@@ -1086,13 +1086,38 @@ func _init_rom_card_pool() -> void:
     _rom_card_pool.append(slot_data)
 
 
+var _showing_recent_roms: bool = false
+
+
 func _refilter_and_render_roms() -> void:
+  _showing_recent_roms = false
+  if _selected_dir_filter.is_empty() and _selected_letter_filter.is_empty():
+    var recent_paths := AppState.storage.get_recent_roms()
+    var recent_entries: Array[Dictionary] = []
+    for rp in recent_paths:
+      var entry := AppState.rom_library.get_rom_entry_by_path(rp)
+      if not entry.is_empty():
+        recent_entries.append(entry)
+    if not recent_entries.is_empty():
+      _showing_recent_roms = true
+      _current_matching_roms = _apply_query_and_tag_filters(recent_entries)
+      _render_current_page()
+      return
+    _current_matching_roms = []
+    _render_current_page()
+    return
+
   if _total_rom_count == 0 or _selected_dir_filter.is_empty() or _selected_letter_filter.is_empty():
     _current_matching_roms = []
     _render_current_page()
     return
 
   var bucket := AppState.rom_library.get_roms_in_bucket(_selected_dir_filter, _selected_letter_filter)
+  _current_matching_roms = _apply_query_and_tag_filters(bucket)
+  _render_current_page()
+
+
+func _apply_query_and_tag_filters(source_list: Array[Dictionary]) -> Array[Dictionary]:
   var query := _rom_search_edit.text.strip_edges().to_lower()
 
   var include_tags: Array[String] = []
@@ -1107,22 +1132,20 @@ func _refilter_and_render_roms() -> void:
   var has_tag_filters := not include_tags.is_empty() or not exclude_tags.is_empty()
 
   if query.is_empty() and not has_tag_filters:
-    _current_matching_roms = bucket
-  else:
-    var filtered: Array[Dictionary] = []
-    for rom in bucket:
-      if not query.is_empty():
-        if not (str(rom["filename_lower"]).contains(query) \
-            or str(rom["system_lower"]).contains(query) \
-            or str(rom["sha256"]).contains(query) \
-            or str(rom["archive_name_lower"]).contains(query)):
-          continue
-      if has_tag_filters and not _rom_matches_tag_filters(rom, include_tags, exclude_tags):
-        continue
-      filtered.append(rom)
-    _current_matching_roms = filtered
+    return source_list
 
-  _render_current_page()
+  var filtered: Array[Dictionary] = []
+  for rom in source_list:
+    if not query.is_empty():
+      if not (str(rom["filename_lower"]).contains(query) \
+          or str(rom["system_lower"]).contains(query) \
+          or str(rom["sha256"]).contains(query) \
+          or str(rom["archive_name_lower"]).contains(query)):
+        continue
+    if has_tag_filters and not _rom_matches_tag_filters(rom, include_tags, exclude_tags):
+      continue
+    filtered.append(rom)
+  return filtered
 
 
 func _hide_all_pooled_cards() -> void:
@@ -1131,7 +1154,7 @@ func _hide_all_pooled_cards() -> void:
 
 
 func _render_current_page() -> void:
-  if _total_rom_count == 0:
+  if _total_rom_count == 0 and not _showing_recent_roms:
     _hide_all_pooled_cards()
     if AppState.storage.has_rom_directories():
       _rom_empty_label.text = AppState.t("library.no_roms_indexed")
@@ -1142,7 +1165,7 @@ func _render_current_page() -> void:
     _update_rom_pager(0, 1)
     return
 
-  if _selected_dir_filter.is_empty() or _selected_letter_filter.is_empty():
+  if not _showing_recent_roms and (_selected_dir_filter.is_empty() or _selected_letter_filter.is_empty()):
     _hide_all_pooled_cards()
     if _selected_dir_filter.is_empty() and _selected_letter_filter.is_empty():
       _rom_empty_label.text = AppState.t("library.select_folder_and_letter")
@@ -1214,7 +1237,9 @@ func _render_current_page() -> void:
     create_btn.disabled = not core_installed
     card.visible = true
 
-  if total_pages > 1:
+  if _showing_recent_roms:
+    _rom_count_label.text = AppState.t("library.recent_roms_count", [matched, _total_rom_count])
+  elif total_pages > 1:
     _rom_count_label.text = AppState.t("library.count_paged", [start_idx + 1, end_idx, matched, _total_rom_count])
   else:
     _rom_count_label.text = AppState.t("library.count_of_total", [matched, _total_rom_count])

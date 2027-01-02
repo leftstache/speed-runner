@@ -142,6 +142,7 @@
   "library.count_shown_total": "0 shown · %d total ROM(s)",
   "library.count_of_total": "%d of %d ROM(s)",
   "library.count_paged": "%d–%d of %d matching · %d total",
+  "library.recent_roms_count": "Recent ROMs (%d) · %d total",
   "library.cores_header": "Official Libretro Buildbot cores (%s) → %s",
   "library.open_cores_folder": "Open Cores Folder",
   "library.core_installed": "Installed (%s) — %s",
