@@ -244,6 +244,21 @@ var _export_choice_backdrop: ColorRect = null
 var _export_choice_save_btn: Button = null
 var _export_choice_share_btn: Button = null
 
+var _core_downloader: CoreDownloader = null
+var _core_modal_backdrop: ColorRect = null
+var _core_modal_panel: PanelContainer = null
+var _core_modal_title: Label = null
+var _core_modal_message: Label = null
+var _core_modal_progress_bar: ProgressBar = null
+var _core_modal_status: Label = null
+var _core_modal_download_btn: Button = null
+var _core_modal_back_btn: Button = null
+var _pending_core_name: String = ""
+var _pending_rom_path: String = ""
+var _pending_initial_state: PackedByteArray = PackedByteArray()
+var _pending_launch_mode: String = ""
+var _pending_core_info: Dictionary = {}
+
 const STUDIO_SPEED_PRESETS: Array[float] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0]
 const STUDIO_REWIND_MAX_SECONDS := 15.0
 const STUDIO_REWIND_INTERVAL_FRAMES := 3
@@ -298,6 +313,7 @@ func _ready() -> void:
   _build_studio_state_picker()
   _build_archive_rom_picker()
   _build_studio_export_modal()
+  _build_core_missing_modal()
   _build_rewind_shader()
 
   if AppState.active_playlist != null and not AppState.active_playlist_challenges.is_empty():
@@ -314,9 +330,7 @@ func _ready() -> void:
     _set_creator_tools_visible(false)
     _setup_challenge_play_layout()
     _update_timer_label()
-    if start_rom(_active_challenge.core, _playlist_roms[0], PackedByteArray()):
-      _update_emulator_canvas_size()
-      _begin_challenge_countdown()
+    _launch_with_core_check(_active_challenge.core, _playlist_roms[0], PackedByteArray(), "playlist_start")
   elif AppState.active_challenge != null and not AppState.active_rom_path.is_empty():
     _active_challenge = AppState.active_challenge
     _rule_engine = RuleEngine.new(_active_challenge)
@@ -325,9 +339,7 @@ func _ready() -> void:
     _set_creator_tools_visible(false)
     _setup_challenge_play_layout()
     _update_timer_label()
-    if start_rom(_active_challenge.core, AppState.active_rom_path, PackedByteArray()):
-      _update_emulator_canvas_size()
-      _begin_challenge_countdown()
+    _launch_with_core_check(_active_challenge.core, AppState.active_rom_path, PackedByteArray(), "challenge")
   elif AppState.create_mode:
     _set_creator_tools_visible(true)
     _attach_creator_panel()
@@ -340,12 +352,12 @@ func _ready() -> void:
   elif not AppState.active_rom_path.is_empty():
     _set_creator_tools_visible(true)
     var rom_path := AppState.active_rom_path
-    start_rom(CoreResolver.infer_core_for_rom(rom_path), rom_path)
+    _launch_with_core_check(CoreResolver.infer_core_for_rom(rom_path), rom_path, PackedByteArray(), "direct")
   else:
     _set_creator_tools_visible(true)
     var default_rom := _find_default_rom()
     if not default_rom.is_empty():
-      start_rom(DEFAULT_CORE, default_rom)
+      _launch_with_core_check(DEFAULT_CORE, default_rom, PackedByteArray(), "direct")
     else:
       status_label.text = "No default ROM found. Click 'Open ROM...' to load a ROM."
   call_deferred("_update_emulator_canvas_size")
@@ -358,6 +370,9 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+  if _core_modal_backdrop != null and _core_modal_backdrop.visible:
+    _set_controller_indicator_mask(0)
+    return
   if _pause_showing:
     _set_controller_indicator_mask(0)
     return
@@ -462,6 +477,11 @@ func _release_gui_focus() -> void:
 func _input(event: InputEvent) -> void:
   if _studio_hold_rewinding_key and event is InputEventKey and not event.pressed and event.keycode == KEY_BACKSPACE:
     _set_studio_hold_rewind_key(false)
+  if _core_modal_backdrop != null and _core_modal_backdrop.visible:
+    if event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
+      get_viewport().set_input_as_handled()
+      _on_core_modal_back_pressed()
+    return
   if _pause_showing:
     if Time.get_ticks_msec() >= _pause_input_ready_msec:
       if _is_home_button_event(event) or event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
@@ -1580,6 +1600,300 @@ func _build_pause_overlay() -> void:
   vbox.add_child(hint)
 
 
+func _build_core_missing_modal() -> void:
+  _core_downloader = CoreDownloader.new()
+  _core_downloader.name = "CoreDownloader"
+  _core_downloader.download_started.connect(_on_core_download_started)
+  _core_downloader.download_progress.connect(_on_core_download_progress)
+  _core_downloader.download_finished.connect(_on_core_download_finished)
+  add_child(_core_downloader)
+
+  _core_modal_backdrop = ColorRect.new()
+  _core_modal_backdrop.name = "CoreMissingModalBackdrop"
+  _core_modal_backdrop.color = Color(0.0, 0.0, 0.0, 0.76)
+  _core_modal_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+  _core_modal_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+  _core_modal_backdrop.visible = false
+  add_child(_core_modal_backdrop)
+
+  var center := CenterContainer.new()
+  center.set_anchors_preset(Control.PRESET_FULL_RECT)
+  _core_modal_backdrop.add_child(center)
+
+  _core_modal_panel = PanelContainer.new()
+  _core_modal_panel.name = "CoreMissingPanel"
+  _core_modal_panel.custom_minimum_size = Vector2(540, 0)
+  center.add_child(_core_modal_panel)
+
+  var vbox := VBoxContainer.new()
+  vbox.add_theme_constant_override("separation", 14)
+  _core_modal_panel.add_child(vbox)
+
+  _core_modal_title = Label.new()
+  _core_modal_title.name = "CoreMissingTitle"
+  _core_modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+  _core_modal_title.add_theme_font_size_override("font_size", 28)
+  vbox.add_child(_core_modal_title)
+
+  _core_modal_message = Label.new()
+  _core_modal_message.name = "CoreMissingMessage"
+  _core_modal_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+  _core_modal_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+  _core_modal_message.add_theme_font_size_override("font_size", 16)
+  _core_modal_message.modulate = Color(0.86, 0.90, 0.96)
+  vbox.add_child(_core_modal_message)
+
+  _core_modal_progress_bar = ProgressBar.new()
+  _core_modal_progress_bar.name = "CoreMissingProgressBar"
+  _core_modal_progress_bar.min_value = 0.0
+  _core_modal_progress_bar.max_value = 100.0
+  _core_modal_progress_bar.custom_minimum_size = Vector2(0, 14)
+  _core_modal_progress_bar.visible = false
+  vbox.add_child(_core_modal_progress_bar)
+
+  _core_modal_status = Label.new()
+  _core_modal_status.name = "CoreMissingStatus"
+  _core_modal_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+  _core_modal_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+  _core_modal_status.add_theme_font_size_override("font_size", 14)
+  _core_modal_status.visible = false
+  vbox.add_child(_core_modal_status)
+
+  var actions := HBoxContainer.new()
+  actions.alignment = BoxContainer.ALIGNMENT_CENTER
+  actions.add_theme_constant_override("separation", 14)
+  vbox.add_child(actions)
+
+  _core_modal_download_btn = Button.new()
+  _core_modal_download_btn.name = "CoreMissingDownloadButton"
+  _core_modal_download_btn.text = AppState.t("player.download_core")
+  _core_modal_download_btn.custom_minimum_size = Vector2(180, 42)
+  _core_modal_download_btn.focus_mode = Control.FOCUS_ALL
+  _core_modal_download_btn.focus_entered.connect(_on_overlay_button_focused)
+  _core_modal_download_btn.pressed.connect(_on_core_modal_download_pressed)
+  actions.add_child(_core_modal_download_btn)
+
+  _core_modal_back_btn = Button.new()
+  _core_modal_back_btn.name = "CoreMissingBackButton"
+  _core_modal_back_btn.text = AppState.t("common.back")
+  _core_modal_back_btn.custom_minimum_size = Vector2(140, 42)
+  _core_modal_back_btn.focus_mode = Control.FOCUS_ALL
+  _core_modal_back_btn.focus_entered.connect(_on_overlay_button_focused)
+  _core_modal_back_btn.pressed.connect(_on_core_modal_back_pressed)
+  actions.add_child(_core_modal_back_btn)
+
+  var hint := ButtonIcon.build_prompt_row(
+    ["@a", AppState.t("common.select"), "·", "@b", AppState.t("common.back")],
+    17.0,
+    12,
+    Color(0.60, 0.66, 0.78),
+    BoxContainer.ALIGNMENT_CENTER
+  )
+  hint.name = "CoreMissingControlsHint"
+  vbox.add_child(hint)
+
+
+func _apply_core_modal_style(border_hex: String) -> void:
+  var style := StyleBoxFlat.new()
+  style.bg_color = Color("#181b26")
+  style.border_color = Color(border_hex)
+  style.set_border_width_all(3)
+  style.set_corner_radius_all(10)
+  style.set_content_margin_all(26)
+  _core_modal_panel.add_theme_stylebox_override("panel", style)
+
+
+func _launch_with_core_check(
+    core_name: String,
+    rom_path: String,
+    initial_state: PackedByteArray,
+    launch_mode: String
+) -> void:
+  _pending_core_name = core_name
+  _pending_rom_path = rom_path
+  _pending_initial_state = initial_state
+  _pending_launch_mode = launch_mode
+
+  var core_path := CoreResolver.resolve_core_path(core_name)
+  if core_path.is_empty():
+    _show_core_missing_modal(core_name)
+    return
+
+  _execute_pending_launch()
+
+
+func _execute_pending_launch() -> void:
+  var core_name := _pending_core_name
+  var rom_path := _pending_rom_path
+  var initial_state := _pending_initial_state
+  var launch_mode := _pending_launch_mode
+
+  var ok := start_rom(core_name, rom_path, initial_state)
+  if not ok:
+    _show_core_error_modal(
+      AppState.t("player.core_load_failed_title"),
+      status_label.text if not status_label.text.is_empty() else AppState.t("player.core_load_failed_body", [core_name])
+    )
+    return
+
+  match launch_mode:
+    "playlist_start", "challenge":
+      _update_emulator_canvas_size()
+      _begin_challenge_countdown()
+    "playlist_advance":
+      _update_emulator_canvas_size()
+      _refresh_sidebar_metadata()
+      _playlist_transitioning = false
+      _begin_challenge_countdown()
+    "studio":
+      if _creator_panel != null:
+        open_studio_state_picker(true)
+    _:
+      pass
+
+
+func _show_core_missing_modal(core_name: String) -> void:
+  if _countdown_overlay != null:
+    _countdown_overlay.visible = false
+  host.set_paused(true)
+  audio_player.stream_paused = true
+
+  _pending_core_info = CoreDownloader.get_core_info(core_name)
+  _core_modal_progress_bar.visible = false
+  _core_modal_progress_bar.value = 0.0
+  _core_modal_status.visible = false
+  _core_modal_status.text = ""
+  _core_modal_back_btn.text = AppState.t("common.back")
+  _core_modal_back_btn.disabled = false
+
+  if not _pending_core_info.is_empty():
+    _apply_core_modal_style("#4cc9f0")
+    _core_modal_title.text = AppState.t("player.missing_core_title")
+    _core_modal_title.add_theme_color_override("font_color", Color("#4cc9f0"))
+    var core_display := "%s (%s)" % [str(_pending_core_info.get("name", core_name)), str(_pending_core_info.get("system", ""))]
+    _core_modal_message.text = AppState.t("player.missing_core_body", [core_display])
+    _core_modal_download_btn.text = AppState.t("player.download_core")
+    _core_modal_download_btn.visible = true
+    _core_modal_download_btn.disabled = false
+  else:
+    _apply_core_modal_style("#e05252")
+    _core_modal_title.text = AppState.t("player.unknown_core_title")
+    _core_modal_title.add_theme_color_override("font_color", Color("#ff6b6b"))
+    _core_modal_message.text = AppState.t("player.unknown_core_body", [core_name, CoreResolver.get_cores_dir()])
+    _core_modal_download_btn.visible = false
+    _core_modal_download_btn.disabled = true
+
+  _core_modal_backdrop.visible = true
+  _suppress_overlay_focus_sfx = true
+  if _core_modal_download_btn.visible:
+    _core_modal_download_btn.call_deferred("grab_focus")
+  else:
+    _core_modal_back_btn.call_deferred("grab_focus")
+  call_deferred("_clear_overlay_focus_sfx_suppress")
+
+
+func _show_core_error_modal(title_text: String, body_text: String) -> void:
+  if _countdown_overlay != null:
+    _countdown_overlay.visible = false
+  host.set_paused(true)
+  audio_player.stream_paused = true
+  _pending_core_info = {}
+  _apply_core_modal_style("#e05252")
+  _core_modal_title.text = title_text
+  _core_modal_title.add_theme_color_override("font_color", Color("#ff6b6b"))
+  _core_modal_message.text = body_text
+  _core_modal_progress_bar.visible = false
+  _core_modal_status.visible = false
+  _core_modal_download_btn.visible = false
+  _core_modal_download_btn.disabled = true
+  _core_modal_back_btn.text = AppState.t("common.back")
+  _core_modal_back_btn.disabled = false
+  _core_modal_backdrop.visible = true
+  _suppress_overlay_focus_sfx = true
+  _core_modal_back_btn.call_deferred("grab_focus")
+  call_deferred("_clear_overlay_focus_sfx_suppress")
+
+
+func _on_core_modal_download_pressed() -> void:
+  if _core_downloader == null or _core_downloader.is_downloading() or _pending_core_info.is_empty():
+    return
+  if not mute_button.button_pressed:
+    AppState.play_ui_sfx("confirm")
+  var core_id := str(_pending_core_info.get("id", ""))
+  _core_modal_download_btn.disabled = true
+  _core_modal_back_btn.text = AppState.t("common.cancel")
+  _core_modal_progress_bar.visible = true
+  _core_modal_progress_bar.value = 0.0
+  _core_modal_status.visible = true
+  _core_modal_status.add_theme_color_override("font_color", Color("#9cc4ff"))
+  _core_modal_status.text = AppState.t("library.downloading_core", [str(_pending_core_info.get("name", core_id))])
+  var err := _core_downloader.download_core(core_id)
+  if err != OK:
+    _on_core_download_finished(core_id, false, "Could not start download (error %d)." % err)
+
+
+func _on_core_modal_back_pressed() -> void:
+  if _core_downloader != null and _core_downloader.is_downloading():
+    _core_downloader.cancel()
+    return
+  _core_modal_backdrop.visible = false
+  _playlist_transitioning = false
+  _on_back_pressed()
+
+
+func _on_core_download_started(_core_id: String, _url: String) -> void:
+  if _core_modal_status != null:
+    _core_modal_status.visible = true
+    _core_modal_status.text = AppState.t("library.downloading_core", [str(_pending_core_info.get("name", _core_id))])
+
+
+func _on_core_download_progress(_core_id: String, downloaded_bytes: int, total_bytes: int) -> void:
+  if _core_modal_backdrop == null or not _core_modal_backdrop.visible:
+    return
+  var core_name := str(_pending_core_info.get("name", _core_id))
+  if total_bytes > 0:
+    var pct := clampf(float(downloaded_bytes) * 100.0 / float(total_bytes), 0.0, 100.0)
+    _core_modal_progress_bar.value = pct
+    _core_modal_status.text = AppState.t("library.downloading_progress", [
+      core_name,
+      _format_download_bytes(downloaded_bytes),
+      _format_download_bytes(total_bytes),
+      pct,
+    ])
+  elif downloaded_bytes > 0:
+    _core_modal_status.text = AppState.t("library.downloading_bytes", [
+      core_name,
+      _format_download_bytes(downloaded_bytes),
+    ])
+
+
+func _on_core_download_finished(core_id: String, ok: bool, message: String) -> void:
+  if _core_modal_backdrop == null or not _core_modal_backdrop.visible:
+    return
+  _core_modal_back_btn.text = AppState.t("common.back")
+  if ok:
+    _core_modal_progress_bar.value = 100.0
+    _core_modal_backdrop.visible = false
+    _release_gui_focus()
+    _execute_pending_launch()
+  else:
+    _core_modal_progress_bar.visible = false
+    _core_modal_status.visible = true
+    _core_modal_status.add_theme_color_override("font_color", Color("#ff8a8a"))
+    _core_modal_status.text = AppState.t("library.download_failed", [core_id, message])
+    _core_modal_download_btn.text = AppState.t("player.retry_download")
+    _core_modal_download_btn.disabled = false
+    _core_modal_download_btn.grab_focus()
+
+
+static func _format_download_bytes(byte_count: int) -> String:
+  if byte_count >= 1048576:
+    return "%.1f MB" % (float(byte_count) / 1048576.0)
+  if byte_count >= 1024:
+    return "%.0f KB" % (float(byte_count) / 1024.0)
+  return "%d B" % byte_count
+
+
 static func _is_home_button_event(event: InputEvent) -> bool:
   return event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_GUIDE
 
@@ -2327,17 +2641,7 @@ func _advance_playlist_stage() -> void:
   if _rule_engine.has_errors():
     push_warning("SpeedRunner | Rule compile errors on playlist stage %d: %s" % [_playlist_index + 1, "; ".join(_rule_engine.compile_errors)])
 
-  if not start_rom(_active_challenge.core, next_rom, PackedByteArray()):
-    _playlist_transitioning = false
-    _countdown_overlay.visible = false
-    _run_active = true
-    _handle_challenge_lose("Failed to load stage %d (%s)." % [_playlist_index + 1, next_ch.name])
-    return
-
-  _update_emulator_canvas_size()
-  _refresh_sidebar_metadata()
-  _playlist_transitioning = false
-  _begin_challenge_countdown()
+  _launch_with_core_check(_active_challenge.core, next_rom, PackedByteArray(), "playlist_advance")
 
 
 func _handle_challenge_lose(message: String) -> void:
@@ -3261,8 +3565,7 @@ func _load_selected_rom(path: String) -> void:
   _timer_label.visible = false
   host.set_paused(false)
   var inferred_core := CoreResolver.infer_core_for_rom(path)
-  if start_rom(inferred_core, path) and _creator_panel != null:
-    open_studio_state_picker(true)
+  _launch_with_core_check(inferred_core, path, PackedByteArray(), "studio")
 
 
 func _on_save_state_pressed() -> void:
@@ -3304,6 +3607,8 @@ func _on_state_file_selected(path: String) -> void:
 func _on_back_pressed() -> void:
   if not mute_button.button_pressed:
     AppState.play_ui_sfx("back")
+  if _core_downloader != null and _core_downloader.is_downloading():
+    _core_downloader.cancel()
   _cancel_countdown()
   _cancel_rewind()
   audio_player.stop()

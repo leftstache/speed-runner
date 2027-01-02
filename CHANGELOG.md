@@ -2,7 +2,11 @@
 
 All notable user-facing changes to SpeedRunner are documented in this file.
 
-## [1.2.0] - Unreleased
+## [1.3.0]
+
+- **Missing Core Prompt:** Launching a game or challenge without its required Libretro core now prompts you to download it directly (if recognized) or shows a clear error message instead of hanging.
+
+## [1.2.0]
 
 - **Super Challenges (Playlists):** Support sequential multi-game playlists in `challenge-collection.yml` with a 2×2 composite icon of the first four challenges, a single timer that pauses between stages, medals, and leaderboards.
 - **Settings Screen:** Added a top-level **Settings** option on the main menu for language selection, per-console button remapping (**NES**, **SNES**, and **Game Boy** for both gamepad and keyboard), and checking for updates.

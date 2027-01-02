@@ -271,6 +271,14 @@ func _run_settings_and_bindings_tests() -> Dictionary:
   check.call("semver_equal", UpdateChecker.compare_versions("v1.2.0", "1.2.0") == 0 and not UpdateChecker.is_newer_version("v1.2.0", "1.2.0"))
   check.call("semver_older", not UpdateChecker.is_newer_version("1.1.9", "1.2.0"))
 
+  # CoreDownloader known/unknown core lookup
+  check.call("core_normalize_plain", CoreDownloader.normalize_core_id("fceumm") == "fceumm")
+  check.call("core_normalize_libretro_so", CoreDownloader.normalize_core_id("snes9x_libretro.so") == "snes9x")
+  check.call("core_normalize_libretro_dll", CoreDownloader.normalize_core_id("gambatte_libretro.dll") == "gambatte")
+  check.call("core_is_known_true", CoreDownloader.is_known_core("fceumm") and CoreDownloader.is_known_core("snes9x_libretro"))
+  check.call("core_is_known_false", not CoreDownloader.is_known_core("totally_unknown_core"))
+  check.call("core_info_system", str(CoreDownloader.get_core_info("gambatte").get("system", "")) == "GB / GBC")
+
   return {
     "passed": int(state["passed"]),
     "failed": (state["failures"] as Array).size(),

@@ -97,6 +97,31 @@ func get_active_core_id() -> String:
   return _active_core_id
 
 
+static func normalize_core_id(core_name: String) -> String:
+  var clean := core_name.strip_edges().get_file().to_lower()
+  for ext in [".so", ".dll", ".dylib"]:
+    if clean.ends_with(ext):
+      clean = clean.substr(0, clean.length() - ext.length())
+      break
+  if clean.ends_with("_libretro"):
+    clean = clean.substr(0, clean.length() - "_libretro".length())
+  return clean
+
+
+static func get_core_info(core_name: String) -> Dictionary:
+  var id := normalize_core_id(core_name)
+  if id.is_empty():
+    return {}
+  for entry in CORE_CATALOG:
+    if str(entry.get("id", "")).to_lower() == id:
+      return entry
+  return {}
+
+
+static func is_known_core(core_name: String) -> bool:
+  return not get_core_info(core_name).is_empty()
+
+
 static func get_platform_subpath() -> String:
   var arch := Engine.get_architecture_name().to_lower()
   match OS.get_name():
