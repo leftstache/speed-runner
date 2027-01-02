@@ -290,6 +290,40 @@ func _run_settings_and_bindings_tests() -> Dictionary:
   check.call("semver_equal", UpdateChecker.compare_versions("v1.2.0", "1.2.0") == 0 and not UpdateChecker.is_newer_version("v1.2.0", "1.2.0"))
   check.call("semver_older", not UpdateChecker.is_newer_version("1.1.9", "1.2.0"))
 
+  # UpdateChecker AppImage checksum parsing & atomic replacement
+  var sample_sums := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  SpeedRunner-v1.3.0-linux-x86_64.tar.gz\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb *SpeedRunner-v1.3.0-x86_64.AppImage\n"
+  check.call("sha256_parse_asset",
+    UpdateChecker.parse_sha256_for_asset(sample_sums, "SpeedRunner-v1.3.0-x86_64.AppImage") == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    and UpdateChecker.parse_sha256_for_asset(sample_sums, "missing.AppImage") == ""
+  )
+  var upd_dir := "/tmp/sr_ci_selfupd_%d" % Time.get_ticks_msec()
+  DirAccess.make_dir_recursive_absolute(upd_dir)
+  var target_ai := upd_dir.path_join("SpeedRunner.AppImage")
+  var tmp_ai := upd_dir.path_join("SpeedRunner.AppImage.update.tmp")
+  var f_old := FileAccess.open(target_ai, FileAccess.WRITE)
+  f_old.store_string("old")
+  f_old.close()
+  var fake_elf := PackedByteArray([0x7F, 0x45, 0x4C, 0x46])
+  for _k in range(1024):
+    fake_elf.append(0x42)
+  var f_new := FileAccess.open(tmp_ai, FileAccess.WRITE)
+  f_new.store_buffer(fake_elf)
+  f_new.close()
+  var expected_hash := UpdateChecker.compute_file_sha256(tmp_ai)
+  check.call("appimage_writable_check", UpdateChecker.is_appimage_self_update_supported(target_ai))
+  var rep_bad := UpdateChecker.replace_appimage_file(tmp_ai, target_ai, "0000000000000000000000000000000000000000000000000000000000000000")
+  check.call("appimage_rejects_bad_sha", not bool(rep_bad["ok"]) and not FileAccess.file_exists(tmp_ai))
+  var f_new2 := FileAccess.open(tmp_ai, FileAccess.WRITE)
+  f_new2.store_buffer(fake_elf)
+  f_new2.close()
+  var rep_ok := UpdateChecker.replace_appimage_file(tmp_ai, target_ai, expected_hash)
+  check.call("appimage_atomic_replace_ok",
+    bool(rep_ok["ok"])
+    and not FileAccess.file_exists(tmp_ai)
+    and UpdateChecker.compute_file_sha256(target_ai) == expected_hash
+  )
+  RomLibrary._remove_dir_recursive(upd_dir)
+
   # CoreDownloader known/unknown core lookup
   check.call("core_normalize_plain", CoreDownloader.normalize_core_id("fceumm") == "fceumm")
   check.call("core_normalize_libretro_so", CoreDownloader.normalize_core_id("snes9x_libretro.so") == "snes9x")

@@ -13,10 +13,18 @@ var _lang_buttons_box: HFlowContainer
 var _updates_heading: Label
 var _version_label: Label
 var _check_updates_btn: Button
+var _install_update_btn: Button
+var _restart_app_btn: Button
 var _open_releases_btn: Button
+var _update_progress_bar: ProgressBar
 var _update_status_label: Label
 var _update_checker: UpdateChecker
 var _latest_release_url: String = UpdateChecker.RELEASES_PAGE_URL
+var _latest_version_found: String = ""
+var _latest_appimage_url: String = ""
+var _latest_appimage_name: String = ""
+var _latest_checksums_url: String = ""
+var _installed_appimage_path: String = ""
 
 # Controls tab
 var _controls_hint: Label
@@ -47,6 +55,8 @@ func _ready() -> void:
   _update_checker = UpdateChecker.new()
   _update_checker.name = "UpdateChecker"
   _update_checker.check_completed.connect(_on_update_check_completed)
+  _update_checker.update_download_progress.connect(_on_update_download_progress)
+  _update_checker.update_install_finished.connect(_on_update_install_finished)
   add_child(_update_checker)
   _init_styles()
   _build_ui()
@@ -315,12 +325,36 @@ func _build_general_tab() -> void:
   _check_updates_btn.pressed.connect(_on_check_updates_pressed)
   upd_actions.add_child(_check_updates_btn)
 
+  _install_update_btn = Button.new()
+  _install_update_btn.name = "InstallUpdateButton"
+  _install_update_btn.custom_minimum_size = Vector2(170, 34)
+  _apply_action_btn_style(_install_update_btn)
+  _install_update_btn.visible = false
+  _install_update_btn.pressed.connect(_on_install_update_pressed)
+  upd_actions.add_child(_install_update_btn)
+
+  _restart_app_btn = Button.new()
+  _restart_app_btn.name = "RestartAppButton"
+  _restart_app_btn.custom_minimum_size = Vector2(170, 34)
+  _apply_action_btn_style(_restart_app_btn)
+  _restart_app_btn.visible = false
+  _restart_app_btn.pressed.connect(_on_restart_app_pressed)
+  upd_actions.add_child(_restart_app_btn)
+
   _open_releases_btn = Button.new()
   _open_releases_btn.name = "OpenReleasesButton"
   _open_releases_btn.custom_minimum_size = Vector2(170, 34)
   _apply_action_btn_style(_open_releases_btn)
   _open_releases_btn.pressed.connect(_on_open_releases_pressed)
   upd_actions.add_child(_open_releases_btn)
+
+  _update_progress_bar = ProgressBar.new()
+  _update_progress_bar.name = "UpdateProgressBar"
+  _update_progress_bar.min_value = 0.0
+  _update_progress_bar.max_value = 100.0
+  _update_progress_bar.custom_minimum_size = Vector2(0, 12)
+  _update_progress_bar.visible = false
+  upd_vbox.add_child(_update_progress_bar)
 
   _update_status_label = Label.new()
   _update_status_label.name = "UpdateStatusLabel"
@@ -397,6 +431,8 @@ func _refresh_all() -> void:
   _updates_heading.text = AppState.t("settings.updates_heading")
   _version_label.text = AppState.t("settings.current_version", [UpdateChecker.get_current_version()])
   _check_updates_btn.text = AppState.t("settings.check_updates")
+  _install_update_btn.text = AppState.t("settings.install_update")
+  _restart_app_btn.text = AppState.t("settings.restart_now")
   _open_releases_btn.text = AppState.t("settings.open_releases_page")
   _controls_hint.text = AppState.t("settings.controls_hint")
   _reset_console_btn.text = AppState.t("settings.reset_defaults")
@@ -468,20 +504,32 @@ func _rebuild_language_buttons() -> void:
     _lang_buttons[code] = btn
     lang_list.append(btn)
 
-  # Wire vertical focus neighbors between language chips and update buttons
-  if not lang_list.is_empty():
-    for i in range(lang_list.size()):
-      var lb := lang_list[i]
-      lb.focus_neighbor_bottom = _check_updates_btn.get_path()
-      if i > 0:
-        lb.focus_neighbor_left = lang_list[i - 1].get_path()
-      if i + 1 < lang_list.size():
-        lb.focus_neighbor_right = lang_list[i + 1].get_path()
-    var first_lang := lang_list[0]
-    _check_updates_btn.focus_neighbor_top = first_lang.get_path()
-    _open_releases_btn.focus_neighbor_top = first_lang.get_path()
-  _check_updates_btn.focus_neighbor_right = _open_releases_btn.get_path()
-  _open_releases_btn.focus_neighbor_left = _check_updates_btn.get_path()
+  _wire_general_tab_focus(lang_list)
+
+
+func _wire_general_tab_focus(lang_list: Array[Button] = []) -> void:
+  var langs := lang_list
+  if langs.is_empty():
+    for child in _lang_buttons_box.get_children():
+      if child is Button:
+        langs.append(child as Button)
+  var upd_btns: Array[Button] = []
+  for b in [_check_updates_btn, _install_update_btn, _restart_app_btn, _open_releases_btn]:
+    if b != null and b.visible:
+      upd_btns.append(b)
+  for i in range(upd_btns.size()):
+    var ub := upd_btns[i]
+    ub.focus_neighbor_left = upd_btns[i - 1].get_path() if i > 0 else NodePath("")
+    ub.focus_neighbor_right = upd_btns[i + 1].get_path() if i + 1 < upd_btns.size() else NodePath("")
+    if not langs.is_empty():
+      ub.focus_neighbor_top = langs[0].get_path()
+  if not langs.is_empty():
+    var down_target: NodePath = upd_btns[0].get_path() if not upd_btns.is_empty() else NodePath("")
+    for i in range(langs.size()):
+      var lb := langs[i]
+      lb.focus_neighbor_bottom = down_target
+      lb.focus_neighbor_left = langs[i - 1].get_path() if i > 0 else NodePath("")
+      lb.focus_neighbor_right = langs[i + 1].get_path() if i + 1 < langs.size() else NodePath("")
 
 
 func _refresh_console_buttons() -> void:
@@ -619,13 +667,17 @@ func _on_reset_console_pressed() -> void:
 
 
 func _on_check_updates_pressed() -> void:
-  if _update_checker == null or _update_checker.is_checking():
+  if _update_checker == null or _update_checker.is_checking() or _update_checker.is_installing():
     return
   AppState.play_ui_sfx("confirm")
   _check_updates_btn.disabled = true
+  _install_update_btn.visible = false
+  _restart_app_btn.visible = false
+  _update_progress_bar.visible = false
   _update_status_label.visible = true
   _update_status_label.modulate = Color(0.68, 0.86, 1.0)
   _update_status_label.text = AppState.t("settings.checking_updates")
+  _wire_general_tab_focus()
   _update_checker.check_for_updates()
 
 
@@ -635,20 +687,104 @@ func _on_update_check_completed(result: Dictionary) -> void:
   var rel_url := str(result.get("release_url", UpdateChecker.RELEASES_PAGE_URL))
   if not rel_url.is_empty():
     _latest_release_url = rel_url
+  _latest_appimage_url = str(result.get("appimage_url", ""))
+  _latest_appimage_name = str(result.get("appimage_name", ""))
+  _latest_checksums_url = str(result.get("checksums_url", ""))
 
   if not bool(result.get("ok", false)):
+    _install_update_btn.visible = false
+    _restart_app_btn.visible = false
     _update_status_label.modulate = Color(1.0, 0.62, 0.55)
     _update_status_label.text = AppState.t("settings.update_error", [str(result.get("error", "Unknown error"))])
+    _wire_general_tab_focus()
     return
 
   var latest := str(result.get("latest_version", UpdateChecker.get_current_version()))
   var current := str(result.get("current_version", UpdateChecker.get_current_version()))
+  _latest_version_found = latest
   if bool(result.get("update_available", false)):
     _update_status_label.modulate = Color(0.45, 0.95, 0.68)
     _update_status_label.text = AppState.t("settings.update_available", [latest, current])
+    var can_self_update := not _latest_appimage_url.is_empty() and UpdateChecker.is_appimage_self_update_supported()
+    _install_update_btn.visible = can_self_update
+    _install_update_btn.disabled = false
+    _wire_general_tab_focus()
+    if can_self_update:
+      call_deferred("_grab_focus_quiet", _install_update_btn)
   else:
+    _install_update_btn.visible = false
+    _restart_app_btn.visible = false
     _update_status_label.modulate = Color(0.75, 0.86, 0.96)
     _update_status_label.text = AppState.t("settings.up_to_date", [latest])
+    _wire_general_tab_focus()
+
+
+func _on_install_update_pressed() -> void:
+  if _update_checker == null or _update_checker.is_installing() or _latest_appimage_url.is_empty():
+    return
+  AppState.play_ui_sfx("confirm")
+  _check_updates_btn.disabled = true
+  _install_update_btn.disabled = true
+  _update_progress_bar.visible = true
+  _update_progress_bar.value = 0.0
+  _update_status_label.visible = true
+  _update_status_label.modulate = Color(0.68, 0.86, 1.0)
+  _update_status_label.text = AppState.t("settings.installing_update", [_latest_version_found])
+  var err := _update_checker.download_and_install_appimage(
+    _latest_appimage_url,
+    _latest_appimage_name,
+    _latest_checksums_url
+  )
+  if err != OK:
+    _on_update_install_finished(false, "Could not start update (error %d)." % err, "")
+
+
+func _on_update_download_progress(downloaded_bytes: int, total_bytes: int) -> void:
+  if not _update_progress_bar.visible:
+    return
+  if total_bytes > 0:
+    var pct := clampf(float(downloaded_bytes) * 100.0 / float(total_bytes), 0.0, 100.0)
+    _update_progress_bar.value = pct
+    _update_status_label.text = AppState.t("settings.installing_progress", [
+      _latest_version_found,
+      "%.1f MB" % (float(downloaded_bytes) / 1048576.0),
+      "%.1f MB" % (float(total_bytes) / 1048576.0),
+      pct,
+    ])
+  elif downloaded_bytes > 0:
+    _update_status_label.text = AppState.t("settings.installing_bytes", [
+      _latest_version_found,
+      "%.1f MB" % (float(downloaded_bytes) / 1048576.0),
+    ])
+
+
+func _on_update_install_finished(ok: bool, message: String, target_path: String) -> void:
+  _check_updates_btn.disabled = false
+  if ok:
+    _installed_appimage_path = target_path
+    _update_progress_bar.value = 100.0
+    _install_update_btn.visible = false
+    _restart_app_btn.visible = true
+    _update_status_label.modulate = Color(0.45, 0.95, 0.68)
+    _update_status_label.text = AppState.t("settings.update_installed", [_latest_version_found])
+    _wire_general_tab_focus()
+    call_deferred("_grab_focus_quiet", _restart_app_btn)
+  else:
+    _update_progress_bar.visible = false
+    _install_update_btn.disabled = false
+    _update_status_label.modulate = Color(1.0, 0.62, 0.55)
+    _update_status_label.text = AppState.t("settings.update_install_failed", [message])
+    _wire_general_tab_focus()
+
+
+func _on_restart_app_pressed() -> void:
+  AppState.play_ui_sfx("confirm")
+  var target := _installed_appimage_path if not _installed_appimage_path.is_empty() else UpdateChecker.get_running_appimage_path()
+  if UpdateChecker.relaunch_appimage(target):
+    get_tree().quit()
+  else:
+    _update_status_label.modulate = Color(1.0, 0.62, 0.55)
+    _update_status_label.text = AppState.t("settings.update_install_failed", ["Could not relaunch AppImage; please restart manually."])
 
 
 func _on_open_releases_pressed() -> void:
