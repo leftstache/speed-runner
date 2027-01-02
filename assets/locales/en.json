@@ -169,6 +169,7 @@
   "player.best_time": "Best: %s",
   "player.paused": "PAUSED",
   "player.pause_hint_resume": "Resume",
+  "player.fast_restart": "Fast Restart",
   "player.challenge_complete": "CHALLENGE COMPLETE!",
   "player.super_challenge_complete": "SUPER CHALLENGE COMPLETE!",
   "player.challenge_failed": "CHALLENGE FAILED",

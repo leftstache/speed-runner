@@ -6,6 +6,7 @@ All notable user-facing changes to SpeedRunner are documented in this file.
 
 - **Missing Core Prompt:** Launching a game or challenge without its required Libretro core now prompts you to download it directly (if recognized) or shows a clear error message instead of hanging.
 - **Start Opens Menu & Clickable Menu Button:** Physical `Start` now opens the in-game Menu (great for devices without a dedicated Home button like Steam Deck), emulated `Start` and `Select` are left unbound by default, and the play-screen Menu prompt is now a mouse-clickable **Menu** button.
+- **Select + Start Fast Restart:** Holding `Select` while pressing `Start` during gameplay triggers an immediate fast restart without opening the Menu.
 
 ## [1.2.0]
 

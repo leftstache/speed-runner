@@ -491,7 +491,13 @@ func _input(event: InputEvent) -> void:
     return
   if _pause_showing:
     if Time.get_ticks_msec() >= _pause_input_ready_msec:
-      if _is_menu_button_event(event) or event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
+      if _is_menu_button_event(event):
+        get_viewport().set_input_as_handled()
+        if _is_physical_select_held(event):
+          _trigger_fast_restart()
+        else:
+          _on_pause_resume_pressed()
+      elif event.is_action_pressed("pad_b") or event.is_action_pressed("ui_cancel"):
         get_viewport().set_input_as_handled()
         _on_pause_resume_pressed()
     return
@@ -558,7 +564,15 @@ func _unhandled_input(event: InputEvent) -> void:
     return
 
   if _active_challenge != null and not _result_showing and not _pause_showing:
-    if _is_menu_button_event(event) or event.is_action_pressed("ui_cancel"):
+    if _is_menu_button_event(event):
+      get_viewport().set_input_as_handled()
+      if not _playlist_transitioning and host.is_running():
+        if _is_physical_select_held(event):
+          _trigger_fast_restart()
+        elif not _in_countdown:
+          _open_pause_overlay()
+      return
+    if event.is_action_pressed("ui_cancel"):
       get_viewport().set_input_as_handled()
       if not _in_countdown and not _playlist_transitioning and host.is_running():
         _open_pause_overlay()
@@ -1625,7 +1639,7 @@ func _build_pause_overlay() -> void:
   actions.add_child(_pause_quit_btn)
 
   var hint := ButtonIcon.build_prompt_row(
-    ["@start", "/", "@b", AppState.t("player.pause_hint_resume"), "·", "@a", AppState.t("common.select")],
+    ["@start", "/", "@b", AppState.t("player.pause_hint_resume"), "·", "@select", "+", "@start", AppState.t("player.fast_restart")],
     18.0,
     12,
     Color(0.60, 0.66, 0.78),
@@ -1931,6 +1945,34 @@ static func _format_download_bytes(byte_count: int) -> String:
 
 static func _is_menu_button_event(event: InputEvent) -> bool:
   return event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START
+
+
+static func _is_physical_select_held(event: InputEvent = null) -> bool:
+  if Input.is_action_pressed("pad_select"):
+    return true
+  if event is InputEventJoypadButton:
+    if Input.is_joy_button_pressed(event.device, JOY_BUTTON_BACK):
+      return true
+  for dev in Input.get_connected_joypads():
+    if Input.is_joy_button_pressed(dev, JOY_BUTTON_BACK):
+      return true
+  return false
+
+
+func _trigger_fast_restart() -> void:
+  if not host.is_running() or _playlist_transitioning:
+    return
+  if not mute_button.button_pressed:
+    AppState.play_ui_sfx("confirm")
+  AppState.fast_start_requested = true
+  _cancel_countdown()
+  _cancel_rewind()
+  _hide_pause_overlay()
+  if _is_playlist_mode():
+    _restart_playlist_from_stage_zero()
+  else:
+    _reload_active_challenge_from_disk()
+    _begin_challenge_countdown()
 
 
 func _on_sidebar_menu_pressed() -> void:
