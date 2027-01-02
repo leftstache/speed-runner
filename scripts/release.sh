@@ -18,9 +18,13 @@ VERSION=""
 GODOT_BIN="${GODOT_BIN:-}"
 SCONS_BIN="${SCONS_BIN:-}"
 APPIMAGETOOL_BIN="${APPIMAGETOOL_BIN:-}"
+APPIMAGE_TOOLS_CACHE="${APPIMAGE_TOOLS_CACHE:-$HOME/.cache/speedrunner-appimage-tools}"
+SEVENZIP_URL="${SEVENZIP_URL:-https://github.com/ip7z/7zip/releases/download/26.07/7z2607-linux-x64.tar.xz}"
+DUGITE_URL="${DUGITE_URL:-https://github.com/desktop/dugite-native/releases/download/v2.56.1-1/dugite-native-v2.56.1-43cd244-ubuntu-x64.tar.gz}"
 SKIP_CLEAN=0
 SKIP_NATIVE=0
 NO_PACKAGE=0
+NO_BUNDLE_TOOLS=0
 REQUIRE_INSTALLERS=0
 JOBS=""
 
@@ -36,6 +40,7 @@ Options:
   --scons <path>         Path to scons executable (default: $SCONS_BIN, .venv/bin/scons, or PATH)
   --appimagetool <path>  Path to appimagetool binary/AppImage for Linux .AppImage packaging
   --require-installers   Fail if appimagetool (Linux) or makensis (Windows) is not available
+  --no-bundle-tools      Skip bundling portable 7z and git into the Linux AppImage
   --skip-clean           Skip cleaning build/, dist/, and native object files before building
   --skip-native          Skip compiling native GDExtension binaries (reuse existing addons/libretro/bin/)
   --no-package           Skip packaging dist/ archives, installers, and SHA256SUMS.txt
@@ -68,6 +73,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --require-installers)
       REQUIRE_INSTALLERS=1
+      shift
+      ;;
+    --no-bundle-tools)
+      NO_BUNDLE_TOOLS=1
       shift
       ;;
     --skip-clean)
@@ -341,6 +350,82 @@ detect_appimagetool() {
 }
 
 
+ensure_appimage_bundled_tools() {
+  local sevenzip_bin="$APPIMAGE_TOOLS_CACHE/7z/7zzs"
+  local git_root="$APPIMAGE_TOOLS_CACHE/git"
+
+  if [[ ! -x "$sevenzip_bin" ]]; then
+    log "Downloading static 7-Zip (7zzs) for AppImage bundle..."
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    curl -fSL --retry 3 --retry-delay 5 -o "$tmp_dir/7z.tar.xz" "$SEVENZIP_URL"
+    tar -xf "$tmp_dir/7z.tar.xz" -C "$tmp_dir" 7zzs
+    mkdir -p "$APPIMAGE_TOOLS_CACHE/7z"
+    mv -f "$tmp_dir/7zzs" "$sevenzip_bin"
+    chmod +x "$sevenzip_bin"
+    rm -rf "$tmp_dir"
+  fi
+
+  if [[ ! -x "$git_root/bin/git" || ! -x "$git_root/libexec/git-core/git-remote-http" || ! -f "$git_root/ssl/cacert.pem" ]]; then
+    log "Downloading portable Git (dugite-native) for AppImage bundle..."
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    mkdir -p "$tmp_dir/extract"
+    curl -fSL --retry 3 --retry-delay 5 -o "$tmp_dir/dugite.tar.gz" "$DUGITE_URL"
+    tar -xzf "$tmp_dir/dugite.tar.gz" -C "$tmp_dir/extract"
+    rm -rf "$git_root"
+    mkdir -p "$git_root/bin" "$git_root/libexec/git-core" "$git_root/ssl"
+    mv -f "$tmp_dir/extract/bin/git" "$git_root/bin/git"
+    mv -f "$tmp_dir/extract/libexec/git-core/git-remote-http" "$git_root/libexec/git-core/git-remote-http"
+    mv -f "$tmp_dir/extract/ssl/cacert.pem" "$git_root/ssl/cacert.pem"
+    chmod +x "$git_root/bin/git" "$git_root/libexec/git-core/git-remote-http"
+    rm -rf "$tmp_dir"
+  fi
+}
+
+
+bundle_appimage_tools() {
+  local appdir="$1"
+  if [[ "$NO_BUNDLE_TOOLS" -eq 1 ]]; then
+    log "Skipping bundled 7z and git (--no-bundle-tools)."
+    return 0
+  fi
+
+  ensure_appimage_bundled_tools
+
+  local sevenzip_bin="$APPIMAGE_TOOLS_CACHE/7z/7zzs"
+  local git_src="$APPIMAGE_TOOLS_CACHE/git"
+  local git_dst="$appdir/usr/lib/git"
+
+  # Static 7-Zip binary (zero shared library dependencies)
+  cp -f "$sevenzip_bin" "$appdir/usr/bin/7z"
+  chmod +x "$appdir/usr/bin/7z"
+
+  # Minimal relocatable Git (clone/pull over HTTPS + CA bundle)
+  mkdir -p "$git_dst/bin" "$git_dst/libexec/git-core" "$git_dst/share/git-core/templates" "$git_dst/ssl"
+  cp -f "$git_src/bin/git" "$git_dst/bin/git"
+  cp -f "$git_src/libexec/git-core/git-remote-http" "$git_dst/libexec/git-core/git-remote-http"
+  ln -sf git-remote-http "$git_dst/libexec/git-core/git-remote-https"
+  ln -sf ../../bin/git "$git_dst/libexec/git-core/git"
+  cp -f "$git_src/ssl/cacert.pem" "$git_dst/ssl/cacert.pem"
+  chmod +x "$git_dst/bin/git" "$git_dst/libexec/git-core/git-remote-http"
+
+  cat > "$appdir/usr/bin/git" <<'GITEOF'
+#!/usr/bin/env bash
+set -euo pipefail
+HERE="$(dirname "$(readlink -f "$0")")/.."
+GIT_ROOT="$HERE/lib/git"
+export GIT_EXEC_PATH="$GIT_ROOT/libexec/git-core"
+export GIT_TEMPLATE_DIR="$GIT_ROOT/share/git-core/templates"
+export GIT_SSL_CAINFO="$GIT_ROOT/ssl/cacert.pem"
+export GIT_CONFIG_NOSYSTEM=1
+exec "$GIT_ROOT/bin/git" "$@"
+GITEOF
+  chmod +x "$appdir/usr/bin/git"
+  log "Bundled portable 7z and git into AppDir."
+}
+
+
 package_linux_appimage() {
   local version="$1"
   local tool=""
@@ -363,6 +448,8 @@ package_linux_appimage() {
   cp -f "$ROOT_DIR/README.md" "$ROOT_DIR/LICENSE" "$appdir/usr/bin/"
   chmod +x "$appdir/usr/bin/SpeedRunner.x86_64"
 
+  bundle_appimage_tools "$appdir"
+
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.desktop" "$appdir/speedrunner.desktop"
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/speedrunner.png"
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/.DirIcon"
@@ -373,6 +460,7 @@ package_linux_appimage() {
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${0}")")"
+export PATH="${PATH:-/usr/bin:/bin}:$HERE/usr/bin"
 exec "$HERE/usr/bin/SpeedRunner.x86_64" "$@"
 APPEOF
   chmod +x "$appdir/AppRun"

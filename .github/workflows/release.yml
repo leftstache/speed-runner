@@ -61,7 +61,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential zip unzip
+          sudo apt-get install -y build-essential zip unzip xz-utils
           if [[ "${{ matrix.platform }}" == "linux" ]]; then
             mkdir -p ~/.cache/appimagetool
             curl -fSL --retry 3 --retry-delay 5 -o ~/.cache/appimagetool/appimagetool-x86_64.AppImage \
@@ -73,6 +73,13 @@ jobs:
             sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
           fi
           python3 -m pip install --upgrade scons
+
+      - name: Cache bundled AppImage tools (7z and git)
+        if: matrix.platform == 'linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/speedrunner-appimage-tools
+          key: appimage-tools-7z-26.07-git-v2.56.1-1
 
       - name: Install macOS build dependencies
         if: matrix.os == 'macos-latest'
