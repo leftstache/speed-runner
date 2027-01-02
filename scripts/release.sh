@@ -441,6 +441,7 @@ package_linux_appimage() {
   local out_appimage="$DIST_DIR/SpeedRunner-v${version}-x86_64.AppImage"
   rm -rf "$appdir" "$out_appimage"
   mkdir -p "$appdir/usr/bin" \
+    "$appdir/usr/share/applications" \
     "$appdir/usr/share/icons/hicolor/256x256/apps" \
     "$appdir/usr/share/icons/hicolor/scalable/apps"
 
@@ -451,6 +452,7 @@ package_linux_appimage() {
   bundle_appimage_tools "$appdir"
 
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.desktop" "$appdir/speedrunner.desktop"
+  cp -f "$ROOT_DIR/packaging/linux/speedrunner.desktop" "$appdir/usr/share/applications/speedrunner.desktop"
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/speedrunner.png"
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/.DirIcon"
   cp -f "$ROOT_DIR/packaging/linux/speedrunner.png" "$appdir/usr/share/icons/hicolor/256x256/apps/speedrunner.png"
@@ -461,6 +463,32 @@ package_linux_appimage() {
 set -euo pipefail
 HERE="$(dirname "$(readlink -f "${0}")")"
 export PATH="${PATH:-/usr/bin:/bin}:$HERE/usr/bin"
+
+# Register user desktop entry & hicolor icon so KDE Plasma and Steam pick up the icon cleanly.
+if [[ -n "${APPIMAGE:-}" && -f "${APPIMAGE:-}" && "${SPEEDRUNNER_NO_DESKTOP_INTEGRATION:-0}" != "1" && -n "${HOME:-}" ]]; then
+  (
+    XDG_DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+    ICON_PNG="$XDG_DATA/icons/hicolor/256x256/apps/speedrunner.png"
+    ICON_SVG="$XDG_DATA/icons/hicolor/scalable/apps/speedrunner.svg"
+    DESKTOP_OUT="$XDG_DATA/applications/speedrunner.desktop"
+    mkdir -p "$(dirname "$ICON_PNG")" "$(dirname "$ICON_SVG")" "$(dirname "$DESKTOP_OUT")"
+    cp -f "$HERE/speedrunner.png" "$ICON_PNG"
+    cp -f "$HERE/usr/share/icons/hicolor/scalable/apps/speedrunner.svg" "$ICON_SVG"
+    cat > "$DESKTOP_OUT" <<DESKEOF
+[Desktop Entry]
+Type=Application
+Name=SpeedRunner
+GenericName=Retro Speedrun Challenges
+Comment=Play and create retro speedrunning challenges with Libretro cores
+Exec="${APPIMAGE}" %U
+Icon=${ICON_PNG}
+Categories=Game;Emulator;
+Terminal=false
+StartupWMClass=SpeedRunner
+DESKEOF
+  ) >/dev/null 2>&1 || true
+fi
+
 exec "$HERE/usr/bin/SpeedRunner.x86_64" "$@"
 APPEOF
   chmod +x "$appdir/AppRun"

@@ -53,6 +53,7 @@ var _rom_scan_progress_total: int = 0
 
 func _ready() -> void:
   _apply_default_window_mode()
+  _apply_window_icon()
   storage = UserStorage.new()
   storage.load_all()
   locale_manager = LocaleManager.new()
@@ -75,6 +76,20 @@ func _apply_default_window_mode() -> void:
     return
   if OS.has_feature("release") and not OS.is_debug_build():
     DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func _apply_window_icon() -> void:
+  if DisplayServer.get_name() == "headless":
+    return
+  var tex := load("res://icon.svg") as Texture2D
+  if tex == null:
+    return
+  var img := tex.get_image()
+  if img == null or img.is_empty():
+    return
+  if img.is_compressed():
+    img.decompress()
+  DisplayServer.set_icon(img)
 
 
 func _unhandled_input(event: InputEvent) -> void:
